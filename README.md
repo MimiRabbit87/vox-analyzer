@@ -293,13 +293,14 @@ cd zed-vox
 ```
 
 Then in Zed: **Extensions → Install Dev Extension → select `zed-vox`**.
-Make sure `vox-lsp` is on `PATH` (or set `VOX_LSP_PATH`).
+Make sure `node` is on `PATH` and `VOX_LSP_JS` points at the bundled `vox-lsp.js` when the
+default release path does not exist.
 
-The highlighting grammar currently reuses
-[tree-sitter-c-sharp](https://github.com/tree-sitter/tree-sitter-c-sharp)
-(renamed to `vox`): Vox classes, modifiers, generics, `@"..."` and `$"..."` parse
-the same way, and the language server does all the real Vox work. A native Vox
-grammar is a separate future task; see `zed-vox/README.md`.
+The language uses the project's own **tree-sitter-vox** grammar in `vox-grammar/` (a separate
+repository, pinned by `rev` in `extension.toml`). It parses every file in `Lib/Code` without
+error nodes, so highlighting, rainbow brackets, auto-indent and the outline follow real Vox
+syntax; the language server still does all the semantic work. See `zed-vox/README.md` and
+[docs/highlighting.md](docs/highlighting.md).
 
 ## Design notes
 

@@ -30,9 +30,11 @@ jobs:
         run: npm run release
 
       - name: Pack the bundle
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           cd release
-          zip -r "vox-analyzer-${{ github.ref_name }}.zip" vox-analyzer
+          zip -r "vox-analyzer-${TAG}.zip" vox-analyzer
 
       - name: Upload the archive
         uses: softprops/action-gh-release@v2

@@ -52,10 +52,6 @@ jobs:
   grammar:
     name: tree-sitter grammar
     runs-on: ubuntu-latest
-    # The grammar is a separate repository, cloned into vox-grammar/ and not
-    # tracked here. The check needs its compiled wasm, so it only runs when the
-    # checkout is present (local machines, or a job that clones it first).
-    if: ${{ hashFiles('vox-grammar/vox.wasm') != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -64,4 +60,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm run check:grammar
+
+      # The grammar is a separate repository, cloned into vox-grammar/ and not
+      # tracked here, so the check only runs when its compiled wasm is present.
+      - name: Check the grammar and queries
+        run: |
+          if [ -f vox-grammar/vox.wasm ]; then
+            npm run check:grammar
+          else
+            echo "vox-grammar/vox.wasm missing: clone the grammar repository to run this check"
+          fi

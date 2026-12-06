@@ -36,7 +36,8 @@ cd D:\vox_projects\vox_analyzer\zed-vox
 1. Quit Zed completely, then reopen it (installed extension files are locked while
    Zed runs).
 2. Make `vox-lsp` reachable: add the release folder to `PATH`, or set
-   `VOX_LSP_PATH` to the full path of `vox-lsp.cmd` in your shell.
+   `VOX_LSP_JS` to the full path of `vox-lsp.js` in your shell (the extension runs
+   it with `node`, so it must be the `.js`, not the `.cmd`).
 3. Build the grammar wasm once (see `..\docs\highlighting.md`):
 
    ```powershell
@@ -74,3 +75,10 @@ Check `zed: open log` if the server does not start; a grammar problem shows up a
   `node release\vox-analyzer\vox-lsp.js --check demo.vox`.
 - After changing the grammar, run `tree-sitter generate` in `vox-grammar`, commit
   the result, update `rev` in `extension.toml`, rebuild the wasm and restart Zed.
+
+## Publishing
+
+This folder is set up for local development (`file:///` grammar, local server path).
+To publish it in the Zed extension registry the grammar needs a public repository, the
+server must be downloadable at runtime, and the `rev` has to be repinned — the exact
+steps are in [../docs/engineering.md](../docs/engineering.md#zed-extension).
