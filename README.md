@@ -5,6 +5,11 @@ A Language Server Protocol implementation for **Vox** (compiler 2.1.0), written 
 The server speaks LSP over stdio and is designed to work with any editor that supports LSP
 (VS Code, Neovim, Helix, Zed, Emacs `lsp-mode`, ...).
 
+> [!IMPORTANT]
+> **AI-assisted project.** The code and documentation were written with AI coding agents
+> (DeepSeek Harness + a deepseek model), with every diagnostic rule verified against the real
+> Vox compiler. Expect AI-typical rough edges — issues and pull requests are welcome.
+
 ## Status
 
 **Milestones 1–3 done:** language core, semantic layer, and the editing features built on it.

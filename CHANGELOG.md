@@ -15,6 +15,10 @@ Engineering release; the language server behaviour is unchanged.
 - Tests are discovered by `scripts/run-tests.mjs` instead of a hard-coded file list.
 - TypeScript now enforces `noUnusedLocals`, `noUnusedParameters` and `noFallthroughCasesInSwitch`.
 - Documented the release and publishing flow in [docs/engineering.md](docs/engineering.md).
+- Fixed the handshake failing when the configured compiler/stdlib path does not exist (the
+  Linux CI run exposed it): `initialize` now logs and continues without a standard library.
+- Split the Zed extension into [`vox-zed`](https://github.com/MimiRabbit87/vox-zed); releases now
+  also publish a standalone `vox-lsp.js` for it.
 
 ## 0.21.0 — 2026-12-06
 

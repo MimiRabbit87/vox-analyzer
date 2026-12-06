@@ -1,11 +1,18 @@
 import * as path from "node:path";
 import { TestClient, pathToUri } from "./lsp-client";
 
+/** Kept at module scope so a failure can still show the server's stderr. */
+let running: TestClient | undefined;
+
 async function main(): Promise<void> {
     const server = process.env.VOX_SERVER ?? path.join(__dirname, "..", "server.js");
     const client = new TestClient(server);
+    running = client;
 
     const init = await client.initialize(process.cwd());
+    if ((init as { error?: unknown }).error) {
+        console.log("initialize response:", JSON.stringify(init));
+    }
     const capabilities = (init.result as any)?.capabilities ?? {};
     console.log("server:", JSON.stringify((init.result as any)?.serverInfo));
     console.log("sync:", JSON.stringify(capabilities.textDocumentSync));
@@ -122,6 +129,9 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
+    if (running && running.stderr.length > 0) {
+        console.error("server stderr:", running.stderr.join(""));
+    }
     console.error(error);
     process.exit(1);
 });

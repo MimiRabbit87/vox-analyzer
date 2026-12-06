@@ -1,4 +1,5 @@
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { STDLIB } from "./paths";
 
 export interface RpcMessage {
     jsonrpc: "2.0";
@@ -128,7 +129,7 @@ export class TestClient {
                 },
             },
             initializationOptions: {
-                stdlibPath: process.env.VOX_STDLIB ?? "D:\\VoxCompiler_2.1.0\\Lib\\Code",
+                stdlibPath: STDLIB,
             },
         });
         this.notify("initialized", {});

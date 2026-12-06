@@ -192,8 +192,14 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
         : params.workspaceFolders?.[0]?.uri
           ? URI.parse(params.workspaceFolders[0].uri).fsPath
           : undefined;
-    createProject();
-    project.ensureStdlib();
+    // A broken or partial compiler install must not fail the handshake: the
+    // server still offers parsing and formatting without a standard library.
+    try {
+        createProject();
+        project.ensureStdlib();
+    } catch (error) {
+        connection.console.error(`failed to build the project index: ${String(error)}`);
+    }
     return {
         serverInfo: { name: "vox-analyzer", version: VERSION },
         capabilities: {
