@@ -1,5 +1,7 @@
 # vox-analyzer
 
+[![CI](https://github.com/MimiRabbit87/vox-analyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/MimiRabbit87/vox-analyzer/actions/workflows/ci.yml)
+
 A Language Server Protocol implementation for **Vox** (compiler 2.1.0), written in TypeScript.
 
 The server speaks LSP over stdio and is designed to work with any editor that supports LSP
