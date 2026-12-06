@@ -10,14 +10,11 @@ tmp/
 tmp-grammar/
 *.log
 
-# The grammar lives in its own repository (see docs/engineering.md); when it is
-# cloned next to this project it is a nested checkout, so the outer repository
-# must not track it.
+# The grammar and the Zed extension live in their own repositories (see
+# docs/engineering.md); when they are cloned next to this project they are
+# nested checkouts, so the outer repository must not track them.
 vox-grammar/
-
-# Zed extension build output
-zed-vox/target/
-zed-vox/extension.wasm
+zed-vox/
 
 # OS / editor noise
 .DS_Store

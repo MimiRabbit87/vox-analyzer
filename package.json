@@ -4,6 +4,14 @@
   "private": true,
   "description": "Vox language server (LSP) for the Vox 2.1.0 programming language",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MimiRabbit87/vox-analyzer.git"
+  },
+  "homepage": "https://github.com/MimiRabbit87/vox-analyzer#readme",
+  "bugs": {
+    "url": "https://github.com/MimiRabbit87/vox-analyzer/issues"
+  },
   "type": "commonjs",
   "main": "./dist/server.js",
   "bin": {

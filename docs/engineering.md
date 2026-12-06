@@ -32,21 +32,32 @@ no script edit needed.
 
 ## Repository layout
 
+Three repositories, each with one job:
+
+| Repository | Contains |
+| --- | --- |
+| [`vox-analyzer`](https://github.com/MimiRabbit87/vox-analyzer) | the language server (this checkout) |
+| [`vox-grammar`](https://github.com/MimiRabbit87/vox-grammar) | tree-sitter grammar + editor queries |
+| [`vox-zed`](https://github.com/MimiRabbit87/vox-zed) | the Zed extension (`extension.toml`, `src/lib.rs`, language config) |
+
+Inside this checkout:
+
 ```
 .github/workflows/   CI and release automation
 docs/                language notes, formatter rules, diagnostics, this file
 scripts/             build/release/grammar/test helpers
 src/                 the server (see README for the module map)
 test/fixtures/       vendored Vox 2.1.0 standard library (.v files only)
-zed-vox/             Zed extension: language config + extension.wasm
-vox-grammar/         separate git repository (grammar + queries), not tracked here
+vox-grammar/         clone of the grammar repository (git-ignored here)
+zed-vox/             clone of the extension repository (git-ignored here)
 ```
 
-`vox-grammar/` is its own repository, so it is listed in `.gitignore`. Clone it next to this
-project to run `npm run check:grammar`:
+Both siblings are git-ignored, so cloning them next to the server is safe. Clone them to run the
+grammar check or to work on the editor side:
 
 ```powershell
-git clone https://github.com/<owner>/vox-grammar vox-grammar
+git clone https://github.com/MimiRabbit87/vox-grammar vox-grammar
+git clone https://github.com/MimiRabbit87/vox-zed zed-vox
 ```
 
 ## Continuous integration
@@ -91,12 +102,17 @@ node release/vox-analyzer/vox-lsp.js --check demo.vox
 Tagged release (recommended):
 
 ```powershell
-git tag v0.21.0
-git push origin v0.21.0
+git tag v0.22.0
+git push origin v0.22.0
 ```
 
-`.github/workflows/release.yml` then runs the tests, builds the bundle, zips it and attaches
-`vox-analyzer-v0.21.0.zip` to the GitHub release (`workflow_dispatch` can also take a tag).
+`.github/workflows/release.yml` then runs the tests, builds the bundle, and attaches two assets to
+the GitHub release (`workflow_dispatch` can also take a tag):
+
+| Asset | Used by |
+| --- | --- |
+| `vox-analyzer-v0.22.0.zip` | manual installs (the full bundle) |
+| `vox-lsp.js` | the Zed extension, always from `releases/latest/download/vox-lsp.js` |
 
 ## Publishing
 
@@ -104,7 +120,7 @@ git push origin v0.21.0
 
 `package.json` is still `"private": true`. To publish the server to npm:
 
-1. remove `"private": true`, add `"repository"`, `"homepage"`, `"bugs"`;
+1. remove `"private": true`;
 2. add a `"files": ["dist", "release"]` entry (or publish the bundled `vox-lsp.js` only);
 3. `npm publish --access public`.
 
@@ -112,47 +128,40 @@ The `bin` entry (`vox-lsp` → `dist/server.js`) already works for a global inst
 
 ### Zed extension
 
-The extension is currently a **development extension**: `zed-vox/extension.toml` points at the
-grammar through `file:///` and `src/lib.rs` falls back to the local release bundle
-(`D:\vox_projects\vox_analyzer\release\vox-analyzer\vox-lsp.js`, override with `VOX_LSP_JS`).
+[`vox-zed`](https://github.com/MimiRabbit87/vox-zed) is a complete extension repository:
 
-To publish it in the Zed extension registry:
+- `extension.toml` pins the public grammar with `rev = 0bd12e8…`;
+- `src/lib.rs` resolves the server as `VOX_LSP_JS` → local checkout → **download from
+  `https://github.com/MimiRabbit87/vox-analyzer/releases/latest/download/vox-lsp.js`** into
+  `vox-lsp/<version>/vox-lsp.js` in the extension working directory (relative paths returned from
+  `language_server_command` are resolved there by Zed);
+- it runs that script with `zed::node_binary_path()` (Zed's Node), falling back to `node` on
+  `PATH`.
 
-1. Push `vox-grammar` to a **public** repository (it needs `grammar.js`, `queries/`,
-   `tree-sitter.json`, `src/parser.c`).
-2. Point `zed-vox/extension.toml` at it and pin the commit:
-
-   ```toml
-   [grammars.vox]
-   repository = "https://github.com/<owner>/vox-grammar"
-   rev = "<40-character commit sha>"
-   ```
-
-   Bump `rev` whenever the grammar changes (the old rev must stay reachable in history).
-3. Make the language server downloadable from the extension: a published extension cannot
-   contain `vox-lsp.js` inside `extension.wasm`, so `src/lib.rs` must fetch it from a release
-   asset (for example `https://github.com/<owner>/vox-analyzer/releases/latest/download/vox-lsp.js`)
-   with `zed_extension_api::download_file`, cache it in the extension's working directory and
-   launch it with `node`. Until that is implemented the extension only works on this machine.
-4. Build `extension.wasm` (`cd zed-vox; .\build.ps1`), install it with
-   `zed: install dev extension` to verify, then add the extension to
-   [zed-industries/extensions](https://github.com/zed-industries/extensions) through a pull
-   request (`extensions.toml` entry + a git submodule for the extension repository).
-
-Until steps 1–3 are done, install a dev extension instead:
+Releasing the extension:
 
 ```powershell
 cd zed-vox
-.\build.ps1
-# Zed: Extensions -> Install Dev Extension -> select this folder
+.\build.ps1                 # cargo build + copy extension.wasm
+# bump `version` in extension.toml, repin [grammars.vox].rev, bump SERVER_VERSION in src/lib.rs
+git tag v0.3.0
+git push --tags
 ```
+
+Published versions are immutable, so every change needs a new `version`. To get it into the
+registry, open a pull request against
+[zed-industries/extensions](https://github.com/zed-industries/extensions) that adds a submodule
+for `vox-zed` plus an `extensions.toml` entry (`id = "vox"`, `submodule = "vox-zed"`,
+`version = "0.3.0"`).
+
+Before submitting, verify the local build with **Extensions → Install Dev Extension**.
 
 ### Grammar
 
-`vox-grammar` is generated by tree-sitter and validated by the main repository's
+`vox-grammar` is generated by tree-sitter and validated by the server repository's
 `npm run check:grammar` (34 files, 0 problems). Rebuild the WASM used by Zed and by the checker
 with `scripts/build-grammar-wasm.ps1 -Install`; the script copies it into the installed Zed
-extension as well.
+extension as well. After a grammar change, repin `rev` in `vox-zed/extension.toml`.
 
 ## Notes
 

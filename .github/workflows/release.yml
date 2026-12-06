@@ -34,6 +34,7 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           cd release
+          cp vox-analyzer/vox-lsp.js ./vox-lsp.js
           zip -r "vox-analyzer-${TAG}.zip" vox-analyzer
 
       - name: Upload the archive
@@ -41,6 +42,8 @@ jobs:
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           name: vox-analyzer ${{ inputs.tag || github.ref_name }}
-          files: release/vox-analyzer-*.zip
+          files: |
+            release/vox-analyzer-*.zip
+            release/vox-lsp.js
           generate_release_notes: true
           draft: false

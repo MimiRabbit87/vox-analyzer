@@ -198,6 +198,14 @@ resolved through the import graph.
 
 ## Layout
 
+The project is three repositories:
+
+| Repository | Contents |
+| --- | --- |
+| [`vox-analyzer`](https://github.com/MimiRabbit87/vox-analyzer) | this language server |
+| [`vox-grammar`](https://github.com/MimiRabbit87/vox-grammar) | tree-sitter grammar + editor queries |
+| [`vox-zed`](https://github.com/MimiRabbit87/vox-zed) | Zed extension |
+
 ```
 src/
   lexer/        token kinds + error-tolerant lexer + line index
@@ -284,23 +292,25 @@ node release/vox-analyzer/vox-lsp.js --check path\to\file.v
 
 ## Zed extension
 
-`zed-vox/` is a ready-to-install **dev extension** that registers the Vox
-language and starts `vox-analyzer` for it.
+[`vox-zed`](https://github.com/MimiRabbit87/vox-zed) registers the Vox language in Zed and starts
+`vox-analyzer` for it. In a clean setup it downloads `vox-lsp.js` from this repository's latest
+release on first use, so nothing has to be installed by hand beyond Node.
 
 ```powershell
+git clone https://github.com/MimiRabbit87/vox-zed zed-vox
 cd zed-vox
-.\build.ps1          # regenerate grammar + build extension.wasm
+.\build.ps1          # cargo build + copy extension.wasm
 ```
 
-Then in Zed: **Extensions → Install Dev Extension → select `zed-vox`**.
-Make sure `node` is on `PATH` and `VOX_LSP_JS` points at the bundled `vox-lsp.js` when the
-default release path does not exist.
+Then in Zed: **Extensions → Install Dev Extension → select `zed-vox`**. For local development the
+extension prefers `VOX_LSP_JS` (absolute path to a `vox-lsp.js`) and then a checkout at
+`D:\vox_projects\vox_analyzer\release\vox-analyzer\vox-lsp.js`.
 
-The language uses the project's own **tree-sitter-vox** grammar in `vox-grammar/` (a separate
-repository, pinned by `rev` in `extension.toml`). It parses every file in `Lib/Code` without
-error nodes, so highlighting, rainbow brackets, auto-indent and the outline follow real Vox
-syntax; the language server still does all the semantic work. See `zed-vox/README.md` and
-[docs/highlighting.md](docs/highlighting.md).
+The language uses the **tree-sitter-vox** grammar from
+[`vox-grammar`](https://github.com/MimiRabbit87/vox-grammar), pinned by `rev` in `extension.toml`.
+It parses every file in `Lib/Code` without error nodes, so highlighting, rainbow brackets,
+auto-indent and the outline follow real Vox syntax; the language server still does all the
+semantic work. See [docs/highlighting.md](docs/highlighting.md).
 
 ## Design notes
 
