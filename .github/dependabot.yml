@@ -8,6 +8,17 @@ updates:
     groups:
       dev-dependencies:
         dependency-type: development
+        # typescript 7 and the ESM-only vscode-languageserver 11 need a
+        # moduleResolution migration; upgrade them by hand, not through a PR.
+        patterns:
+          - "@types/node"
+          - "esbuild"
+          - "web-tree-sitter"
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      - dependency-name: vscode-languageserver
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
