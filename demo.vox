@@ -1,0 +1,30 @@
+using Code;
+using Code.math;
+
+/- Player demo: hover the names below to see docs from Lib/Code. -/
+
+class Player {
+    public int hp = 100;
+    private List<int> items = [];
+
+    self _init_(int hp) {
+        self.hp = hp;
+    }
+
+    public void heal(int amount) { self.hp = self.hp + amount; }
+
+    public void addItem(int item) { self.items.add(item); }
+
+    public int itemCount() const { return self.items.size(); }
+
+    public double distanceTo(Player enemy) { return math.sqrt(self.hp * self.hp + enemy.hp * enemy.hp); }
+}
+
+Player p = new Player(50);
+p.heal(10);
+p.addItem(3);
+Debug.log(p.hp);
+Debug.log(p.itemCount());
+
+FinalList<int> ys = range(3);
+Debug.log(math.PI);

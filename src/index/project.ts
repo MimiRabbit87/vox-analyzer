@@ -1,0 +1,358 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { URI } from "vscode-uri";
+import { FileDeclarations, analyzeFile } from "./declarations";
+import { ModuleResolver } from "./module-resolver";
+import { UsingDecl } from "../parser/ast";
+
+export interface ProjectOptions {
+    /** `...\Lib\Code` or `...\Lib`; both are accepted. */
+    stdlibPath?: string;
+    /** `...\VoxCompiler_2.1.0` (contains `vox.exe` and `Lib`). */
+    compilerRoot?: string;
+    workspaceRoot?: string;
+    extraSearchDirs?: string[];
+}
+
+export interface ModuleInfo {
+    /** Module id as written in `using`, e.g. `Code.math`. */
+    id: string;
+    namespace: string;
+    path: string;
+    file?: FileDeclarations;
+    /** Aliases usable in code (`math`, `window.ui`, ...). */
+    aliases: string[];
+    /** True when some importer used `.*` (or `using Code;`). */
+    isFlat: boolean;
+    /** C++ backing files reached by this module's `using`s. */
+    backing: string[];
+}
+
+export interface ImportError {
+    using: UsingDecl;
+    message: string;
+}
+
+export interface ImportInfo {
+    filePath: string;
+    modules: ModuleInfo[];
+    aliasModules: Map<string, ModuleInfo>;
+    flatModules: ModuleInfo[];
+    errors: ImportError[];
+}
+
+export class ProjectIndex {
+    readonly resolver: ModuleResolver;
+    readonly options: ProjectOptions;
+    readonly stdlibRoot?: string;
+    readonly compilerRoot?: string;
+
+    private readonly files = new Map<string, FileDeclarations>();
+    private readonly importCache = new Map<string, ImportInfo>();
+    private modulesById: Map<string, ModuleInfo> | undefined;
+    private moduleIds: string[] | undefined;
+
+    constructor(options: ProjectOptions) {
+        this.options = options;
+        this.stdlibRoot = options.stdlibPath ? path.resolve(options.stdlibPath) : undefined;
+        this.compilerRoot =
+            options.compilerRoot ??
+            (this.stdlibRoot
+                ? path.basename(this.stdlibRoot).toLowerCase() === "code"
+                    ? path.dirname(path.dirname(this.stdlibRoot))
+                    : path.dirname(this.stdlibRoot)
+                : undefined);
+
+        const roots: string[] = [];
+        if (options.workspaceRoot) roots.push(options.workspaceRoot);
+        for (const directory of options.extraSearchDirs ?? []) roots.push(directory);
+        for (const entry of (process.env.VOX_PATH ?? "").split(path.delimiter)) {
+            if (entry.trim()) roots.push(entry.trim());
+        }
+        if (this.compilerRoot) {
+            roots.push(this.compilerRoot);
+            roots.push(path.join(this.compilerRoot, "Lib"));
+        }
+        if (this.stdlibRoot) {
+            roots.push(path.dirname(this.stdlibRoot));
+            roots.push(this.stdlibRoot);
+        }
+        roots.push(process.cwd());
+        this.resolver = new ModuleResolver(roots);
+    }
+
+    // ------------------------------------------------------------------
+    // File cache
+    // ------------------------------------------------------------------
+
+    getFile(filePath: string): FileDeclarations | undefined {
+        const resolved = path.resolve(filePath);
+        const cached = this.files.get(resolved);
+        if (cached) return cached;
+        let text: string;
+        try {
+            text = fs.readFileSync(resolved, "utf8");
+        } catch {
+            return undefined;
+        }
+        return this.setFile(resolved, text);
+    }
+
+    /** Replaces a file's contents (open editor buffers win over disk). */
+    setFile(filePath: string, text: string): FileDeclarations {
+        const resolved = path.resolve(filePath);
+        const existing = this.files.get(resolved);
+        if (existing && existing.text === text) return existing;
+        const declarations = analyzeFile(resolved, text, this.moduleIdFor(resolved));
+        this.files.set(resolved, declarations);
+        this.importCache.clear();
+        return declarations;
+    }
+
+    invalidate(filePath: string): void {
+        const resolved = path.resolve(filePath);
+        this.files.delete(resolved);
+        // Other files' cached import graphs point at this file's old
+        // declarations, so they have to go too. They are rebuilt lazily.
+        this.importCache.clear();
+    }
+
+    clearImportCache(): void {
+        this.importCache.clear();
+    }
+
+    // ------------------------------------------------------------------
+    // Standard library
+    // ------------------------------------------------------------------
+
+    /** Parses every `.v` under the standard library root once. */
+    ensureStdlib(): void {
+        if (!this.stdlibRoot || this.moduleIds) return;
+        const ids: string[] = [];
+        const modules = new Map<string, ModuleInfo>();
+        const walk = (directory: string): void => {
+            let entries: fs.Dirent[];
+            try {
+                entries = fs.readdirSync(directory, { withFileTypes: true });
+            } catch {
+                return;
+            }
+            for (const entry of entries) {
+                if (entry.name === "vendor" || entry.name === "node_modules") continue;
+                const full = path.join(directory, entry.name);
+                if (entry.isDirectory()) {
+                    walk(full);
+                    continue;
+                }
+                if (!/\.(v|vox|voxs)$/i.test(entry.name)) continue;
+                const declarations = this.getFile(full);
+                if (!declarations) continue;
+                const id = this.moduleIdFor(full);
+                if (!id) continue;
+                ids.push(id);
+                modules.set(id, {
+                    id,
+                    namespace: ModuleResolver.namespaceOf(id),
+                    path: full,
+                    file: declarations,
+                    aliases: aliasesOf(id),
+                    isFlat: false,
+                    backing: [],
+                });
+            }
+        };
+        walk(this.stdlibRoot);
+        this.moduleIds = [...new Set(ids)].sort();
+        this.modulesById = modules;
+    }
+
+    /** All module ids that can be offered after `using `. */
+    stdlibModuleIds(): string[] {
+        this.ensureStdlib();
+        const discovered = this.resolver
+            .discoverModules(400)
+            .filter((id) => id.startsWith("Code"));
+        const all = new Set([...(this.moduleIds ?? []), ...discovered]);
+        return [...all].sort();
+    }
+
+    moduleIdFor(filePath: string): string | undefined {
+        if (!this.stdlibRoot) return undefined;
+        const relative = path.relative(this.stdlibRoot, filePath);
+        if (relative.startsWith("..") || path.isAbsolute(relative)) {
+            const base = path.basename(this.stdlibRoot);
+            const index = filePath.toLowerCase().indexOf(base.toLowerCase() + path.sep);
+            if (index < 0) return undefined;
+            const tail = filePath.slice(index + base.length + 1);
+            return moduleIdFromRelative(tail, base);
+        }
+        return moduleIdFromRelative(relative, path.basename(this.stdlibRoot));
+    }
+
+    // ------------------------------------------------------------------
+    // Workspace files
+    // ------------------------------------------------------------------
+
+    private workspacePaths: string[] | undefined;
+
+    /** Every `.v` / `.vox` / `.voxs` file under the workspace root (parsed lazily). */
+    workspaceFiles(): FileDeclarations[] {
+        if (!this.options.workspaceRoot) return [];
+        if (!this.workspacePaths) {
+            this.workspacePaths = [];
+            collectVoxFiles(this.options.workspaceRoot, this.workspacePaths, 5000);
+        }
+        const result: FileDeclarations[] = [];
+        for (const filePath of this.workspacePaths) {
+            const file = this.getFile(filePath);
+            if (file) result.push(file);
+        }
+        return result;
+    }
+
+    invalidateWorkspaceList(): void {
+        this.workspacePaths = undefined;
+    }
+
+    // ------------------------------------------------------------------
+    // Imports
+    // ------------------------------------------------------------------
+
+    importsFor(file: FileDeclarations): ImportInfo {
+        const cached = this.importCache.get(file.path);
+        if (cached) return cached;
+
+        const info: ImportInfo = {
+            filePath: file.path,
+            modules: [],
+            aliasModules: new Map(),
+            flatModules: [],
+            errors: [],
+        };
+        const visited = new Set<string>();
+
+        const visit = (module: ModuleInfo, flat: boolean): void => {
+            module.isFlat = module.isFlat || flat;
+            if (visited.has(module.namespace)) return;
+            visited.add(module.namespace);
+            info.modules.push(module);
+            for (const alias of module.aliases) {
+                if (!info.aliasModules.has(alias)) info.aliasModules.set(alias, module);
+                else if (flat) info.aliasModules.set(alias, module);
+            }
+            if (flat) info.flatModules.push(module);
+            if (!module.file) return;
+            for (const using of module.file.using) {
+                const resolved = this.resolveUsing(module.file, using);
+                if (resolved) visit(resolved, isImportAll(using));
+            }
+        };
+
+        for (const using of file.using) {
+            const module = this.resolveUsing(file, using);
+            if (!module) {
+                info.errors.push({
+                    using,
+                    message: `Cannot find module '${using.path.join(".")}'`,
+                });
+                continue;
+            }
+            visit(module, isImportAll(using));
+        }
+
+        this.importCache.set(file.path, info);
+        return info;
+    }
+
+    resolveUsing(from: FileDeclarations, using: UsingDecl): ModuleInfo | undefined {
+        const id = using.path.filter((segment) => segment !== "*").join(".");
+        if (!id) return undefined;
+        // Cached stdlib modules avoid a second parse and keep the id stable.
+        if (this.stdlibRoot) {
+            this.ensureStdlib();
+            const known = this.modulesById?.get(id);
+            if (known) return known;
+        }
+        const resolved = this.resolver.resolve(from.path, id);
+        if (!resolved) return undefined;
+        if (resolved.kind === "cpp") {
+            return {
+                id,
+                namespace: ModuleResolver.namespaceOf(id),
+                path: resolved.path,
+                aliases: aliasesOf(id),
+                isFlat: false,
+                backing: [resolved.path],
+            };
+        }
+        const file = this.getFile(resolved.path);
+        if (!file) return undefined;
+        return {
+            id,
+            namespace: ModuleResolver.namespaceOf(id),
+            path: resolved.path,
+            file,
+            aliases: aliasesOf(id),
+            isFlat: false,
+            backing: [],
+        };
+    }
+}
+
+/** `using X.*` and `using Code;` both flat-import a module. */
+export function isImportAll(using: UsingDecl): boolean {
+    return using.importAll;
+}
+
+export function aliasesOf(moduleId: string): string[] {
+    const segments = moduleId.split(".");
+    const aliases: string[] = [];
+    if (segments.length > 0) aliases.push(segments[segments.length - 1]);
+    const withoutCode = moduleId.startsWith("Code.") ? moduleId.slice("Code.".length) : moduleId;
+    if (withoutCode !== aliases[0]) aliases.push(withoutCode);
+    return aliases;
+}
+
+function moduleIdFromRelative(relative: string, rootName: string): string {
+    const normalized = relative.replace(/\\/g, "/");
+    const withoutExtension = normalized.replace(/\.(v|vox|voxs)$/i, "");
+    const segments = withoutExtension.split("/").filter(Boolean);
+    if (segments[segments.length - 1] === "_init_") segments.pop();
+    return [rootName, ...segments].join(".");
+}
+
+export function pathOfUri(uri: string): string {
+    return URI.parse(uri).fsPath;
+}
+
+const SKIPPED_DIRECTORIES = new Set([
+    "node_modules",
+    ".git",
+    "dist",
+    "out",
+    "build",
+    "vendor",
+    "tmp",
+    ".vscode",
+]);
+
+function collectVoxFiles(directory: string, out: string[], limit: number): void {
+    if (out.length >= limit) return;
+    let entries: fs.Dirent[];
+    try {
+        entries = fs.readdirSync(directory, { withFileTypes: true });
+    } catch {
+        return;
+    }
+    for (const entry of entries) {
+        if (out.length >= limit) return;
+        if (entry.name.startsWith(".") && entry.name !== ".") continue;
+        const full = path.join(directory, entry.name);
+        if (entry.isDirectory()) {
+            if (SKIPPED_DIRECTORIES.has(entry.name)) continue;
+            collectVoxFiles(full, out, limit);
+        } else if (/\.(v|vox|voxs)$/i.test(entry.name)) {
+            out.push(full);
+        }
+    }
+}

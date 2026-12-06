@@ -1,0 +1,6 @@
+name = "Vox"
+grammar = "vox"
+path_suffixes = ["v", "vox", "voxs"]
+line_comments = ["// "]
+tab_size = 4
+autoclose_before = ";:.,=}])>"

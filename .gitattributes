@@ -1,0 +1,10 @@
+* text=auto
+
+# Windows launchers and scripts stay usable when checked out on Windows
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Vox sources are normalised to LF in the repository; the editor / compiler
+# accept either ending at runtime.
+*.v text eol=lf
+*.vox text eol=lf

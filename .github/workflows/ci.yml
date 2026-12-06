@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check and build
+        run: npm run build
+
+      - name: Unit and integration tests
+        run: npm test
+
+      - name: End-to-end LSP smoke test
+        run: npm run lsp-smoke
+
+      - name: Build the distributable bundle
+        run: npm run release
+
+      - name: Check the bundle runs
+        shell: bash
+        run: node release/vox-analyzer/vox-lsp.js --version
+
+  grammar:
+    name: tree-sitter grammar
+    runs-on: ubuntu-latest
+    # The grammar is a separate repository, cloned into vox-grammar/ and not
+    # tracked here. The check needs its compiled wasm, so it only runs when the
+    # checkout is present (local machines, or a job that clones it first).
+    if: ${{ hashFiles('vox-grammar/vox.wasm') != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:grammar

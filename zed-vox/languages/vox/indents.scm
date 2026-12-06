@@ -1,0 +1,9 @@
+(block) @indent
+(argument_list) @indent
+(parameter_list) @indent
+(type_arguments) @indent
+(type_parameters) @indent
+(array_literal) @indent
+(collection_literal) @indent
+(tuple_literal) @indent
+(tuple_type) @indent

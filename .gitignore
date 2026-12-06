@@ -1,0 +1,24 @@
+# Node
+node_modules/
+dist/
+
+# Bundled server produced by `npm run release`
+release/
+
+# Scratch space for probes and benchmarks
+tmp/
+tmp-grammar/
+*.log
+
+# The grammar lives in its own repository (see docs/engineering.md); when it is
+# cloned next to this project it is a nested checkout, so the outer repository
+# must not track it.
+vox-grammar/
+
+# Zed extension build output
+zed-vox/target/
+zed-vox/extension.wasm
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
