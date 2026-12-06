@@ -15,7 +15,7 @@ export function hoverAt(
 
     let value: string | undefined;
     if (symbol?.kind === "module" && symbol.module) {
-        value = renderModuleHover(ctx, symbol.module);
+        value = renderModuleHover(symbol.module);
     } else if (symbol?.kind === "type" && symbol.classInfo) {
         value = renderDeclarationHover(ctx, symbol.classInfo.decl);
     } else if (symbol?.decl) {
@@ -33,7 +33,7 @@ export function hoverAt(
     };
 }
 
-function renderModuleHover(ctx: ResolverContext, module: ModuleInfo): string {
+function renderModuleHover(module: ModuleInfo): string {
     const lines: string[] = [];
     lines.push("```vox");
     lines.push(`module ${module.id}`);

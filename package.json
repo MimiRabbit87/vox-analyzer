@@ -1,6 +1,6 @@
 {
   "name": "vox-analyzer",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": true,
   "description": "Vox language server (LSP) for the Vox 2.1.0 programming language",
   "license": "MIT",

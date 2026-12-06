@@ -1,26 +1,14 @@
 import { Diagnostic, DiagnosticSeverity } from "vscode-languageserver";
-import { DeclInfo, FileDeclarations } from "../index/declarations";
-import { ProjectIndex } from "../index/project";
+import { FileDeclarations } from "../index/declarations";
 import { AstNode, Block, UsingDecl, walkAst } from "../parser/ast";
-import {
-    membersOfClass,
-    nodeAt,
-    resolveName,
-    resolverFor,
-    typeOfExpression,
-} from "./resolve";
 import { toRange } from "./diagnostics";
 
 /**
  * Checks that only need declarations and scopes, not types: duplicate names,
  * and writes to `const` declarations.
  */
-export function declarationDiagnostics(
-    project: ProjectIndex,
-    file: FileDeclarations,
-): Diagnostic[] {
+export function declarationDiagnostics(file: FileDeclarations): Diagnostic[] {
     const diagnostics: Diagnostic[] = [];
-    const ctx = resolverFor(project, file);
 
     const report = (node: { start: number; end: number }, message: string): void => {
         diagnostics.push({

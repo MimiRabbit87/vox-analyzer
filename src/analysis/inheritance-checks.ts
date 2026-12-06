@@ -82,7 +82,7 @@ export function inheritanceDiagnostics(
             const info = file.classes.get(node.name);
             if (!info || node.isAbstract || info.kind === "interface") return;
             for (const abstract of abstractContracts(ctx, info)) {
-                if (hasImplementation(ctx, info, abstract)) continue;
+                if (hasImplementation(info, abstract)) continue;
                 report(
                     { start: node.nameToken.start, end: node.nameToken.end },
                     `Class '${node.name}' must implement abstract method '${abstract.ownerClass}.${abstract.name}${describeParams((abstract.params ?? []).map((param) => param.typeName))}'`,
@@ -142,7 +142,6 @@ function abstractContracts(ctx: ReturnType<typeof resolverFor>, owner: ClassInfo
 
 /** True when the class declares a concrete member with the contract's signature. */
 function hasImplementation(
-    ctx: ReturnType<typeof resolverFor>,
     owner: ClassInfo,
     contract: DeclInfo,
 ): boolean {

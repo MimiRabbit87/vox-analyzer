@@ -16,10 +16,6 @@ export function isLocalDeclaration(file: FileDeclarations, decl: DeclInfo): bool
     return !file.byNameOffset.has(decl.nameStart);
 }
 
-function locationOf(file: FileDeclarations, decl: DeclInfo): Location {
-    return { uri: decl.uri, range: toRange(file.index, decl.nameStart, decl.nameEnd) };
-}
-
 function occurrencesInFile(
     project: ProjectIndex,
     file: FileDeclarations,

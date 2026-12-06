@@ -169,7 +169,6 @@ class Parser {
     private errors: ParseError[] = [];
     private readonly docs: CommentToken[];
     private readonly knownTypes = new Set<string>();
-    private readonly typeParams: string[] = [];
     private readonly silentStack: boolean[] = [];
     private steps = 0;
     private readonly stepBudget: number;
@@ -1848,7 +1847,6 @@ class Parser {
     }
 
     private parseExpressionStatement(): Statement | undefined {
-        const startPos = this.pos;
         const statement = this.parseSimpleStatement();
         if (!statement) return undefined;
         this.expect(

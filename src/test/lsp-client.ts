@@ -1,5 +1,4 @@
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import * as path from "node:path";
 
 export interface RpcMessage {
     jsonrpc: "2.0";

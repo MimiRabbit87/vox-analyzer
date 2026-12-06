@@ -49,7 +49,7 @@ import {
 } from "./analysis/semantic";
 import { typeDefinitionAt } from "./features/type-definition";
 
-const VERSION = "0.21.0";
+const VERSION = "0.22.0";
 
 function printHelp(): void {
     process.stdout.write(

@@ -1,5 +1,5 @@
 import { CodeAction, CodeActionKind, Diagnostic, Range, TextEdit } from "vscode-languageserver";
-import { DeclInfo, FileDeclarations } from "../index/declarations";
+import { FileDeclarations } from "../index/declarations";
 import { ModuleInfo, ProjectIndex } from "../index/project";
 import { UsingDecl } from "../parser/ast";
 import { SwitchCase } from "../parser/ast";

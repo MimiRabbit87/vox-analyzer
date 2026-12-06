@@ -1,13 +1,5 @@
 import { Token, TokenKind } from "../lexer/token";
-import {
-    AstNode,
-    Expression,
-    FunctionDecl,
-    LambdaExpression,
-    TypeRef,
-    VariableDecl,
-    walkAst,
-} from "../parser/ast";
+import { AstNode, Expression, TypeRef, VariableDecl, walkAst } from "../parser/ast";
 import { LineIndex } from "../lexer/line-index";
 import { URI } from "vscode-uri";
 import {
@@ -135,10 +127,6 @@ export function enclosingClass(file: FileDeclarations, node: AstNode | undefined
         current = current.parent;
     }
     return undefined;
-}
-
-function declFromClass(info: ClassInfo): DeclInfo {
-    return info.decl;
 }
 
 /** Builds a synthetic declaration for a local variable, parameter or loop variable. */

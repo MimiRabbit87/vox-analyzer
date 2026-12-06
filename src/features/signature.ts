@@ -17,7 +17,6 @@ export function signatureHelpAt(
     file: FileDeclarations,
     offset: number,
 ): SignatureHelp | null {
-    const ctx = resolverFor(project, file);
     const call = findCallAt(file, offset);
     if (!call) return null;
 

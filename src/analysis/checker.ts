@@ -1,5 +1,5 @@
 import { Diagnostic, DiagnosticSeverity } from "vscode-languageserver";
-import { FileDeclarations, typeRefToString } from "../index/declarations";
+import { FileDeclarations } from "../index/declarations";
 import { ProjectIndex, isImportAll } from "../index/project";
 import {
     callCandidates,
@@ -323,7 +323,7 @@ export function semanticDiagnostics(
     }
 
     // --- duplicate declarations, writes to const -----------------------------
-    diagnostics.push(...declarationDiagnostics(project, file));
+    diagnostics.push(...declarationDiagnostics(file));
     // --- return / initializer types ------------------------------------------
     diagnostics.push(...typeDiagnostics(project, file));
     // --- override and access modifiers ---------------------------------------

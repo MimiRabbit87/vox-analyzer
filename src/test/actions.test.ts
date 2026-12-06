@@ -86,7 +86,7 @@ test("finds workspace symbols by name", { skip: !hasStdlib }, () => {
 });
 
 test("offers to import a name that lives in another module", { skip: !hasStdlib }, () => {
-    const { project, main, dir } = setup();
+    const { project, dir } = setup();
     try {
         const text = "using Code;\ndouble d = sqrt(4.0);\n";
         const file = project.setFile(path.join(dir, "import.v"), text);
