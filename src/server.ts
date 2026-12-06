@@ -173,6 +173,16 @@ function indexSettings(): string {
     ]);
 }
 
+/** `fsPath` of an LSP URI; an invalid URI must not fail the handshake. */
+function fsPathOf(uri: string | null | undefined): string | undefined {
+    if (!uri) return undefined;
+    try {
+        return URI.parse(uri).fsPath;
+    } catch {
+        return undefined;
+    }
+}
+
 function pathOf(document: TextDocument): string {
     return URI.parse(document.uri).fsPath;
 }
@@ -187,11 +197,8 @@ function revalidateAll(): void {
 
 connection.onInitialize((params: InitializeParams): InitializeResult => {
     settings = (params.initializationOptions ?? {}) as VoxSettings;
-    workspaceRoot = params.rootUri
-        ? URI.parse(params.rootUri).fsPath
-        : params.workspaceFolders?.[0]?.uri
-          ? URI.parse(params.workspaceFolders[0].uri).fsPath
-          : undefined;
+    const folders = params.workspaceFolders?.[0]?.uri;
+    workspaceRoot = fsPathOf(params.rootUri) ?? fsPathOf(folders);
     // A broken or partial compiler install must not fail the handshake: the
     // server still offers parsing and formatting without a standard library.
     try {

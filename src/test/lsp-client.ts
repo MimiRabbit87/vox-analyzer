@@ -1,4 +1,5 @@
 import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { URI } from "vscode-uri";
 import { STDLIB } from "./paths";
 
 export interface RpcMessage {
@@ -165,6 +166,7 @@ export class TestClient {
 }
 
 export function pathToUri(filePath: string): string {
-    const normalized = filePath.replace(/\\/g, "/");
-    return `file:///${encodeURI(normalized).replace(/#/g, "%23").replace(/\?/g, "%3F")}`;
+    // `URI.file` handles drive letters and POSIX roots; hand-building
+    // `file:///<path>` produces an invalid four-slash URI on Linux.
+    return URI.file(filePath).toString();
 }
