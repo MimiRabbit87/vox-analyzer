@@ -801,21 +801,90 @@ export function forEachChild(node: AstNode, visit: (child: AstNode) => void): vo
     }
 }
 
-/** Depth-first walk over the whole tree (pre-order). */
+/**
+ * Depth-first walk over the whole tree (pre-order).
+ *
+ * Iterative on purpose: the parser builds long left-nested chains
+ * (`a + a + a …`, `a.b.b …`) without recursion, so a recursive walk would
+ * overflow the stack on input the parser itself accepted.
+ */
 export function walkAst(root: AstNode, visit: (node: AstNode) => void): void {
-    visit(root);
-    forEachChild(root, (child) => walkAst(child, visit));
+    const stack: AstNode[] = [root];
+    const children: AstNode[] = [];
+    while (stack.length > 0) {
+        const node = stack.pop() as AstNode;
+        visit(node);
+        children.length = 0;
+        forEachChild(node, (child) => children.push(child));
+        for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
+    }
 }
 
-/** Finds the innermost node containing an offset. */
+interface ChildIndex {
+    kids: AstNode[];
+    /** Children are in source order and do not overlap, so a binary search is valid. */
+    ordered: boolean;
+}
+
+const childIndexes = new WeakMap<AstNode, ChildIndex>();
+
+/** Children of a node, in `forEachChild` order, indexed once per tree. */
+function childrenOf(node: AstNode): ChildIndex {
+    const cached = childIndexes.get(node);
+    if (cached) return cached;
+    const kids: AstNode[] = [];
+    forEachChild(node, (child) => kids.push(child));
+    let ordered = true;
+    let previousEnd = -1;
+    for (const kid of kids) {
+        if (kid.start < previousEnd) {
+            ordered = false;
+            break;
+        }
+        previousEnd = Math.max(previousEnd, kid.end);
+    }
+    const index: ChildIndex = { kids, ordered };
+    childIndexes.set(node, index);
+    return index;
+}
+
+/**
+ * Finds the innermost node of `root` that contains `offset`.
+ *
+ * Descends one level at a time. Ordered children are binary searched: a
+ * feature such as `references` resolves thousands of offsets, and a linear scan
+ * of a 3000-statement block per offset would take tens of seconds.
+ */
 export function nodeAtOffset(root: AstNode, offset: number): AstNode | undefined {
     if (offset < root.start || offset > root.end) return undefined;
-    let best: AstNode | undefined = root;
-    forEachChild(root, (child) => {
-        const found = nodeAtOffset(child, offset);
-        if (found && found.end - found.start <= (best?.end ?? 0) - (best?.start ?? 0)) {
-            best = found;
+    let best: AstNode = root;
+    let node: AstNode | undefined = root;
+    while (node) {
+        const { kids, ordered } = childrenOf(node);
+        let next: AstNode | undefined;
+        if (ordered && kids.length > 0) {
+            let low = 0;
+            let high = kids.length - 1;
+            let found = -1;
+            while (low <= high) {
+                const middle = (low + high) >> 1;
+                if (kids[middle].start <= offset) {
+                    found = middle;
+                    low = middle + 1;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            if (found >= 0 && offset <= kids[found].end) next = kids[found];
+        } else {
+            for (const kid of kids) {
+                if (offset < kid.start || offset > kid.end) continue;
+                if (!next || kid.end - kid.start <= next.end - next.start) next = kid;
+            }
         }
-    });
+        if (!next) break;
+        if (next.end - next.start <= best.end - best.start) best = next;
+        node = next;
+    }
     return best;
 }

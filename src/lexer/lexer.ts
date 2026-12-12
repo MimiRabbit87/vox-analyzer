@@ -168,8 +168,11 @@ export function lex(text: string): LexResult {
                 const start = pos;
                 pos += 2;
                 while (pos < text.length && text.charCodeAt(pos) !== CharCode.LineFeed) pos++;
-                const raw = text.slice(start, pos);
-                comments.push(makeComment(raw, start, pos, "line", raw.slice(2), false));
+                // The `\r` of a CRLF line ending is whitespace, not comment text.
+                let end = pos;
+                if (end > start && text.charCodeAt(end - 1) === CharCode.CarriageReturn) end--;
+                const raw = text.slice(start, end);
+                comments.push(makeComment(raw, start, end, "line", raw.slice(2), false));
                 continue;
             }
             if (next === CharCode.Star) {

@@ -179,17 +179,45 @@ function replacementAction(
     };
 }
 
-/** Deletes the whole line of an unused `using` declaration. */
+/**
+ * Deletes an unused `using` declaration.
+ *
+ * The statement usually owns its line, and then the whole line goes. Two
+ * imports can also share one line (`using A; using B;`), in which case only the
+ * dead statement is cut out — deleting the line would take a live import with
+ * it.
+ */
 function removeImportAction(
     file: FileDeclarations,
     uri: string,
     diagnostic: Diagnostic,
     label: string,
 ): CodeAction | undefined {
-    const line = diagnostic.range.start.line;
-    if (line < 0 || line >= file.index.lineCount) return undefined;
-    const start = file.index.offsetAt(line, 0);
-    const end = line + 1 < file.index.lineCount ? file.index.offsetAt(line + 1, 0) : file.text.length;
+    const index = file.index;
+    const startLine = diagnostic.range.start.line;
+    const endLine = diagnostic.range.end.line;
+    if (startLine < 0 || startLine >= index.lineCount) return undefined;
+    const start = index.offsetAt(startLine, diagnostic.range.start.character);
+    const end = Math.max(start, index.offsetAt(endLine, diagnostic.range.end.character));
+    const text = file.text;
+    const lineStart = index.lineStarts[startLine];
+    const nextLineStart = endLine + 1 < index.lineCount ? index.lineStarts[endLine + 1] : text.length;
+    const before = text.slice(lineStart, start);
+    const after = text.slice(end, nextLineStart);
+
+    let editStart = start;
+    let editEnd = end;
+    if (/^[ \t]*$/.test(before) && /^[ \t]*\r?\n?$/.test(after)) {
+        editStart = lineStart;
+        editEnd = nextLineStart;
+    } else {
+        while (editStart > lineStart && (text[editStart - 1] === " " || text[editStart - 1] === "\t")) {
+            editStart--;
+        }
+        while (editEnd < nextLineStart && (text[editEnd] === " " || text[editEnd] === "\t")) {
+            editEnd++;
+        }
+    }
     return {
         title: `Remove unused import '${label}'`,
         kind: CodeActionKind.QuickFix,
@@ -198,7 +226,7 @@ function removeImportAction(
             changes: {
                 [uri]: [
                     {
-                        range: { start: file.index.positionAt(start), end: file.index.positionAt(end) },
+                        range: { start: index.positionAt(editStart), end: index.positionAt(editEnd) },
                         newText: "",
                     },
                 ],

@@ -1,5 +1,5 @@
 import { Token, TokenKind } from "../lexer/token";
-import { AstNode, Expression, TypeRef, VariableDecl, walkAst } from "../parser/ast";
+import { AstNode, Expression, TypeRef, VariableDecl, nodeAtOffset } from "../parser/ast";
 import { LineIndex } from "../lexer/line-index";
 import { URI } from "vscode-uri";
 import {
@@ -637,7 +637,7 @@ export function typeBeforeOffset(
                 current = classInfo?.bases[0] ? typeInfoForName(ctx, classInfo.bases[0]) : undefined;
                 continue;
             }
-            const resolved = resolveName(ctx, token.value, token.start, undefined);
+            const resolved = resolveName(ctx, token.value, token.start, nodeAt(ctx.file, token.start));
             if (!resolved) return undefined;
             if (resolved.module) current = { module: resolved.module };
             else if (resolved.classInfo) current = { classInfo: resolved.classInfo };
@@ -805,21 +805,18 @@ export function resolveAt(
 }
 
 export function nodeAt(file: FileDeclarations, offset: number): AstNode | undefined {
-    let best: AstNode | undefined;
-    walkAst(file.program, (node) => {
-        if (node.start <= offset && offset <= node.end) {
-            if (!best || node.end - node.start <= best.end - best.start) best = node;
-        }
-    });
-    return best;
+    // `nodeAtOffset` descends with a binary search over ordered children;
+    // walking the whole tree per lookup made `references` quadratic.
+    return nodeAtOffset(file.program, offset);
 }
 
 function findMemberAccessForToken(file: FileDeclarations, token: Token): import("../parser/ast").MemberAccess | undefined {
-    let found: import("../parser/ast").MemberAccess | undefined;
-    walkAst(file.program, (node) => {
-        if (node.kind === "memberAccess" && node.memberToken.start === token.start) found = node;
-    });
-    return found;
+    // Walking up from the token is O(depth); scanning the whole tree here made
+    // `references` / rename quadratic on files with many occurrences.
+    for (let node = nodeAt(file, token.start); node; node = node.parent) {
+        if (node.kind === "memberAccess" && node.memberToken.start === token.start) return node;
+    }
+    return undefined;
 }
 
 export function memberAccessForToken(
@@ -830,11 +827,10 @@ export function memberAccessForToken(
 }
 
 function findTypeRefForToken(file: FileDeclarations, token: Token): TypeRef | undefined {
-    let found: TypeRef | undefined;
-    walkAst(file.program, (node) => {
-        if (node.kind === "type" && node.segmentTokens.some((t) => t.start === token.start)) found = node;
-    });
-    return found;
+    for (let node = nodeAt(file, token.start); node; node = node.parent) {
+        if (node.kind === "type" && node.segmentTokens.some((t) => t.start === token.start)) return node;
+    }
+    return undefined;
 }
 
 export function locationOf(decl: DeclInfo): { uri: string; start: number; end: number } {

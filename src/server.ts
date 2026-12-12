@@ -49,7 +49,7 @@ import {
 } from "./analysis/semantic";
 import { typeDefinitionAt } from "./features/type-definition";
 
-const VERSION = "0.22.0";
+const VERSION = "0.23.0";
 
 function printHelp(): void {
     process.stdout.write(
@@ -183,8 +183,37 @@ function fsPathOf(uri: string | null | undefined): string | undefined {
     }
 }
 
+/**
+ * Absolute path of a document or workspace URI, or `undefined` when it does not
+ * name a real file. `untitled:` buffers and `git:` views have no path on disk,
+ * and a bare `file://` resolves to the drive root, which must never be indexed.
+ */
+function fileSystemPathOf(uri: string | null | undefined): string | undefined {
+    if (!uri) return undefined;
+    let parsed: URI;
+    try {
+        parsed = URI.parse(uri);
+    } catch {
+        return undefined;
+    }
+    if (parsed.scheme !== "file") return undefined;
+    const filePath = parsed.fsPath;
+    if (!filePath || !path.isAbsolute(filePath)) return undefined;
+    const resolved = path.resolve(filePath);
+    // A drive root is a filesystem boundary, not a project.
+    return path.dirname(resolved) === resolved ? undefined : resolved;
+}
+
 function pathOf(document: TextDocument): string {
-    return URI.parse(document.uri).fsPath;
+    // Documents without a file on disk still need a stable, unique index key.
+    return fileSystemPathOf(document.uri) ?? document.uri;
+}
+
+/** True when `filePath` lives inside `root`. */
+function isInsideRoot(root: string | undefined, filePath: string): boolean {
+    if (!root) return false;
+    const relative = path.relative(root, filePath);
+    return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
 function fileOf(document: TextDocument): FileDeclarations {
@@ -198,7 +227,9 @@ function revalidateAll(): void {
 connection.onInitialize((params: InitializeParams): InitializeResult => {
     settings = (params.initializationOptions ?? {}) as VoxSettings;
     const folders = params.workspaceFolders?.[0]?.uri;
-    workspaceRoot = fsPathOf(params.rootUri) ?? fsPathOf(folders);
+    // Only a real directory can be a workspace; `file://` or a `git:` view would
+    // otherwise make the index scan an entire drive.
+    workspaceRoot = fileSystemPathOf(params.rootUri) ?? fileSystemPathOf(folders);
     // A broken or partial compiler install must not fail the handshake: the
     // server still offers parsing and formatting without a standard library.
     try {
@@ -265,6 +296,16 @@ connection.onInitialized(() => {
 });
 
 function validate(document: TextDocument): void {
+    try {
+        validateNow(document);
+    } catch (error) {
+        // Notifications and debounce timers run outside the JSON-RPC request
+        // wrapper, so an exception here would terminate the server process.
+        connection.console.error(`failed to analyze ${document.uri}: ${String(error)}`);
+    }
+}
+
+function validateNow(document: TextDocument): void {
     const file = fileOf(document);
     const diagnostics: Diagnostic[] = buildDiagnostics([], file.errors, file.index);
 
@@ -327,7 +368,8 @@ connection.onDidChangeConfiguration((params) => {
 connection.onDidChangeWatchedFiles((params) => {
     let invalidated = false;
     for (const change of params.changes) {
-        const filePath = URI.parse(change.uri).fsPath;
+        const filePath = fsPathOf(change.uri);
+        if (!filePath) continue;
         project.invalidate(filePath);
         invalidated = true;
     }
@@ -448,6 +490,8 @@ connection.onCodeAction((params) => {
     const document = documents.get(params.textDocument.uri);
     if (!document) return [];
     const file = fileOf(document);
+    // Same rule as formatting: the compiler's own sources are never rewritten.
+    if (isVendorPath(project, file.path)) return [];
     const actions = codeActions(project, file, params.range, params.textDocument.uri);
     const requested = params.context?.only ?? [];
     const wantsOrganize =
@@ -491,14 +535,14 @@ connection.languages.callHierarchy.onIncomingCalls((params) => {
     // The item's URI may be spelled differently than the opened document's
     // (`file:///d%3A/...` vs `file:///D:/...`), so resolve through the data.
     const data = params.item.data as { filePath?: string } | undefined;
-    const file = data?.filePath ? project.getFile(data.filePath) : undefined;
+    const file = indexedFile(data?.filePath);
     if (!file) return [];
     return incomingCalls(project, file, params.item);
 });
 
 connection.languages.callHierarchy.onOutgoingCalls((params) => {
     const data = params.item.data as { filePath?: string } | undefined;
-    const file = data?.filePath ? project.getFile(data.filePath) : undefined;
+    const file = indexedFile(data?.filePath);
     if (!file) return [];
     return outgoingCalls(project, file, params.item);
 });
@@ -547,12 +591,23 @@ connection.onDocumentRangeFormatting((params) => {
 
 /** True for files inside the compiler install (standard library, headers). */
 function isVendorPath(project: ProjectIndex, filePath: string): boolean {
-    const isInside = (root: string | undefined): boolean => {
-        if (!root) return false;
-        const relative = path.relative(root, filePath);
-        return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
-    };
-    return isInside(project.stdlibRoot) || isInside(project.compilerRoot);
+    return isInsideRoot(project.stdlibRoot, filePath) || isInsideRoot(project.compilerRoot, filePath);
+}
+
+/**
+ * Resolves a path that arrived from a client payload (call-hierarchy item data)
+ * only when it lies in one of the indexed roots.
+ */
+function indexedFile(filePath: string | undefined): FileDeclarations | undefined {
+    if (!filePath || !path.isAbsolute(filePath)) return undefined;
+    const roots = [
+        project.options.workspaceRoot,
+        project.stdlibRoot,
+        project.compilerRoot,
+        ...(project.options.extraSearchDirs ?? []),
+    ];
+    if (!roots.some((root) => root && isInsideRoot(root, filePath))) return undefined;
+    return project.getFile(filePath);
 }
 
 documents.listen(connection);

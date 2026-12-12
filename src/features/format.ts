@@ -57,13 +57,16 @@ export function formatDocument(file: FileDeclarations, options?: FormatOptions):
 
 /** Formatted text of the whole document, without building an edit. */
 export function formatText(file: FileDeclarations): string {
+    // Formatting works on "\n" internally; the file's own line ending is put
+    // back afterwards so a CRLF checkout does not become a whole-file diff.
+    const lineEnding = file.text.includes("\r\n") ? "\r\n" : "\n";
     let text = formatOnce(file);
     for (let pass = 0; pass < MAX_FORMAT_PASSES && text !== file.text; pass++) {
         const next = formatOnce(analyzeFile(file.path, text));
         if (next === text) break;
         text = next;
     }
-    return text;
+    return lineEnding === "\n" ? text : text.replace(/\n/g, lineEnding);
 }
 
 /** Nodes that make up a formatting unit when only part of the file is selected. */
@@ -140,20 +143,25 @@ export function formatRange(
     start = index.lineStarts[index.positionAt(start).line];
     const endLine = index.positionAt(end).line;
     end = endLine + 1 < lineCount ? index.lineStarts[endLine + 1] : file.text.length;
+    // `end` may land on the `\n` of a CRLF pair, leaving its `\r` in the slice.
+    if (end > start && file.text[end - 1] === "\r") end += 1;
 
     const original = file.text.slice(start, end);
     if (original.trim().length === 0) return [];
-    const baseIndent = /^[ \t]*/.exec(original)?.[0] ?? "";
-    const dedented = original
+    const lineEnding = original.includes("\r\n") ? "\r\n" : "\n";
+    const originalText = lineEnding === "\n" ? original : original.replace(/\r\n/g, "\n");
+    const baseIndent = /^[ \t]*/.exec(originalText)?.[0] ?? "";
+    const dedented = originalText
         .split("\n")
         .map((line, position) => (position === 0 ? line.slice(baseIndent.length) : line.startsWith(baseIndent) ? line.slice(baseIndent.length) : line))
         .join("\n");
 
     const formatted = formatText(analyzeFile(file.path, dedented));
-    const reindented = formatted
+    const reindentedText = formatted
         .split("\n")
         .map((line) => (line.length > 0 ? baseIndent + line : line))
         .join("\n");
+    const reindented = lineEnding === "\n" ? reindentedText : reindentedText.replace(/\n/g, lineEnding);
     if (reindented === original) return [];
     return [
         {

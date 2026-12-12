@@ -16,28 +16,34 @@ export function isLocalDeclaration(file: FileDeclarations, decl: DeclInfo): bool
     return !file.byNameOffset.has(decl.nameStart);
 }
 
+/** Occurrence cap for `references`; highlighting a huge file stays responsive. */
+const MAX_OCCURRENCES = 2000;
+/** Occurrence cap for rename: above this the edit is refused, never truncated. */
+const MAX_RENAME_OCCURRENCES = 100_000;
+
 function occurrencesInFile(
     project: ProjectIndex,
     file: FileDeclarations,
     name: string,
     targetKey: string,
-): { token: { start: number; end: number }; kind: DocumentHighlightKind }[] {
-    const result: { token: { start: number; end: number }; kind: DocumentHighlightKind }[] = [];
-    if (!file.text.includes(name)) return result;
+    limit: number = MAX_OCCURRENCES,
+): { occurrences: { token: { start: number; end: number }; kind: DocumentHighlightKind }[]; truncated: boolean } {
+    const occurrences: { token: { start: number; end: number }; kind: DocumentHighlightKind }[] = [];
+    if (!file.text.includes(name)) return { occurrences, truncated: false };
     const ctx = resolverFor(project, file);
 
     for (const token of file.tokens) {
         if (token.kind !== TokenKind.Identifier || token.value !== name) continue;
-        if (result.length >= 2000) break;
+        if (occurrences.length >= limit) return { occurrences, truncated: true };
         const { symbol } = resolveAt(ctx, token.start);
         const decl = symbol?.decl ?? symbol?.classInfo?.decl;
         if (!decl || symbolKey(decl) !== targetKey) continue;
-        result.push({
+        occurrences.push({
             token: { start: token.start, end: token.end },
             kind: isWriteOccurrence(file, token) ? DocumentHighlightKind.Write : DocumentHighlightKind.Read,
         });
     }
-    return result;
+    return { occurrences, truncated: false };
 }
 
 function isWriteOccurrence(file: FileDeclarations, token: { start: number; end: number }): boolean {
@@ -68,7 +74,7 @@ export function highlightsAt(
     const decl = symbol?.decl ?? symbol?.classInfo?.decl;
     if (!decl) return [];
     const key = symbolKey(decl);
-    return occurrencesInFile(project, file, decl.name, key).map((occurrence) => ({
+    return occurrencesInFile(project, file, decl.name, key).occurrences.map((occurrence) => ({
         range: toRange(file.index, occurrence.token.start, occurrence.token.end),
         kind: occurrence.kind,
     }));
@@ -103,9 +109,21 @@ export function symbolScopeAt(
     for (const workspaceFile of project.workspaceFiles()) {
         files.set(workspaceFile.path, workspaceFile);
     }
-    const stdlibRoot = project.stdlibRoot;
-    const insideWorkspace = !stdlibRoot || !isInside(decl.filePath, stdlibRoot);
+    const insideWorkspace = isRenameable(project, file, decl);
     return { decl, files: [...files.values()], renameable: insideWorkspace };
+}
+
+/**
+ * A symbol may only be renamed when every use site can be found. A declaration
+ * outside the workspace (compiler `Lib`, `extraSearchDirs`) has uses the index
+ * never scans, so renaming it would edit the references it knows and leave the
+ * rest behind.
+ */
+function isRenameable(project: ProjectIndex, file: FileDeclarations, decl: DeclInfo): boolean {
+    if (project.stdlibRoot && isInside(decl.filePath, project.stdlibRoot)) return false;
+    const root = project.options.workspaceRoot;
+    if (!root) return decl.filePath === file.path;
+    return decl.filePath === file.path || isInside(root, decl.filePath);
 }
 
 export function referencesAt(
@@ -119,7 +137,7 @@ export function referencesAt(
     const key = symbolKey(scope.decl);
     const result: Location[] = [];
     for (const candidate of scope.files) {
-        for (const occurrence of occurrencesInFile(project, candidate, scope.decl.name, key)) {
+        for (const occurrence of occurrencesInFile(project, candidate, scope.decl.name, key).occurrences) {
             if (
                 !includeDeclaration &&
                 candidate.path === scope.decl.filePath &&
@@ -162,13 +180,21 @@ export function renameAt(
     newName: string,
 ): WorkspaceEdit | null {
     if (!isValidIdentifier(newName)) return null;
+    // `self` / `super` resolve to the enclosing class, so a rename started on
+    // one of them must not quietly rename the type.
+    const { token } = resolveAt(resolverFor(project, file), offset);
+    if (!token || token.kind !== TokenKind.Identifier) return null;
     const scope = symbolScopeAt(project, file, offset);
     if (!scope || !scope.renameable) return null;
 
     const key = symbolKey(scope.decl);
     const changes: Record<string, TextEdit[]> = {};
     for (const candidate of scope.files) {
-        for (const occurrence of occurrencesInFile(project, candidate, scope.decl.name, key)) {
+        const found = occurrencesInFile(project, candidate, scope.decl.name, key, MAX_RENAME_OCCURRENCES);
+        // A partial rename silently rewrites only half of the file, so refuse
+        // the request instead of capping it.
+        if (found.truncated) return null;
+        for (const occurrence of found.occurrences) {
             const edits = changes[candidate.uri] ?? [];
             edits.push({
                 range: toRange(candidate.index, occurrence.token.start, occurrence.token.end),

@@ -16,7 +16,7 @@ import {
     TypeRef,
     UsingDecl,
     VariableDecl,
-    forEachChild,
+    walkAst,
 } from "../parser/ast";
 import { ParseError, parse } from "../parser/parser";
 import { lex } from "../lexer/lexer";
@@ -270,14 +270,10 @@ function paramsOfFunction(decl: FunctionDecl | ConstructorDecl): ParamInfo[] {
 
 function collectUsing(program: Program): UsingDecl[] {
     const result: UsingDecl[] = [];
-    const visit = (node: AstNode): void => {
-        if (node.kind === "using") {
-            result.push(node);
-            return;
-        }
-        forEachChild(node, visit);
-    };
-    visit(program);
+    // `walkAst` is iterative, so a deeply nested tree cannot overflow here.
+    walkAst(program, (node) => {
+        if (node.kind === "using") result.push(node as UsingDecl);
+    });
     return result;
 }
 

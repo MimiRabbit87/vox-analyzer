@@ -3,6 +3,43 @@
 All notable changes to `vox-analyzer`. The LSP reports its own version through
 `vox-lsp --version` and `serverInfo`, so this file follows the same numbers.
 
+## 0.23.0 — 2026-12-12
+
+Robustness audit release: no new features, but the server can no longer be made to crash, hang
+or corrupt a file by the code it is looking at.
+
+- Crash: a dot target inside an assignment expression (`f( .a = 1; y );`) threw `TypeError:
+  Cannot read properties of undefined (reading 'start')`.
+- Crash: recursive descent had no depth limit, so nested `(`, `{`, `class`, generic or `else if`
+  input overflowed the JavaScript stack (roughly 300–10 000 levels). Parsing now stops with
+  `Code is nested more than 300 levels deep`; `else if` chains are parsed iteratively.
+- Crash: `walkAst`, `nodeAtOffset` and `collectUsing` recursed once per AST level, so a 5 000-term
+  expression (`a + a + …`) parsed and then threw inside every feature. All three are iterative now.
+- Crash: an invalid URI (`URI.parse` throws) or a virtual document (`untitled:`, `git:`) could reach
+  the debounced validation timer, which runs outside the JSON-RPC wrapper and would end the process.
+  Validation is guarded and virtual documents get a stable index key.
+- Hang: `references` and document highlights resolved every identifier by scanning the whole tree,
+  and looked up the enclosing member access the same way — 28 s for a field used 2 000 times. The
+  same query now takes 115 ms: node lookup descends with a binary search over ordered children and
+  token-to-node lookup walks up the parent chain.
+- Hang: diagnostic de-duplication was linear in the number of errors; 40 000 stray `]` took 1.7 s
+  and now takes 74 ms.
+- Corruption: **Remove unused import** deleted the entire line, so `using A; using B;` lost the live
+  import as well. It now cuts just the statement, and the line only when nothing else is on it.
+- Corruption: formatting rewrote CRLF files to LF (a whole-file diff on every save on Windows).
+  Line endings are preserved for whole-document and range formatting, and the `\r` of a CRLF line
+  ending is no longer part of a line comment's text.
+- Rename: the 2 000-occurrence cap could produce a partial rename, and `self` could be renamed into
+  the class name. Both are refused now, as is renaming a symbol declared outside the workspace
+  (its uses elsewhere could not be updated).
+- Workspace: only an absolute `file:` URI is accepted as a root — `file://` used to make the index
+  scan an entire drive. Call-hierarchy payload paths are checked against the indexed roots, and code
+  actions no longer rewrite the compiler's own sources.
+- Completion after a local's dot works again: `p.` listed nothing because name resolution was handed
+  no start node.
+- `src/test/hardening.test.ts` covers the depth limit, the iterative walk, CRLF formatting, the
+  one-line import case, local-dot completion and the `self` rename refusal.
+
 ## 0.22.0 — 2026-12-06
 
 Engineering release; the language server behaviour is unchanged.

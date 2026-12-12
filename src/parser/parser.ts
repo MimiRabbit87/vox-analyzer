@@ -70,6 +70,12 @@ export interface ParseResult {
     errors: ParseError[];
 }
 
+/**
+ * Maximum recursive-descent nesting. Real code stays far below this; the limit
+ * exists so that generated or malformed input cannot overflow the JS stack.
+ */
+const MAX_NESTING = 300;
+
 const ASSIGNMENT_OPS = new Set<TokenKind>([
     TokenKind.Equal,
     TokenKind.PlusEqual,
@@ -170,9 +176,12 @@ class Parser {
     private readonly docs: CommentToken[];
     private readonly knownTypes = new Set<string>();
     private readonly silentStack: boolean[] = [];
+    private readonly reportedErrors = new Set<string>();
     private steps = 0;
     private readonly stepBudget: number;
     private runawayToken: Token | undefined;
+    private depth = 0;
+    private depthExceeded = false;
 
     constructor(
         private readonly text: string,
@@ -224,6 +233,21 @@ class Parser {
         return token;
     }
 
+    /**
+     * Reserves one level of recursion. Recursive descent needs a hard ceiling:
+     * a file full of nested `(`/`{` would otherwise overflow the JavaScript
+     * stack, and an overflow escapes `parse()` as an exception.
+     */
+    private enterNesting(): boolean {
+        if (++this.depth <= MAX_NESTING) return true;
+        this.depth--;
+        if (!this.depthExceeded) {
+            this.depthExceeded = true;
+            this.error(`Code is nested more than ${MAX_NESTING} levels deep`);
+        }
+        return false;
+    }
+
     private match(kind: TokenKind): boolean {
         if (this.at(kind)) {
             this.advance();
@@ -242,8 +266,11 @@ class Parser {
         if (this.silent) return;
         const start = token.start;
         const end = Math.max(token.end, start + 1);
-        // Avoid duplicate diagnostics on the same span.
-        if (this.errors.some((e) => e.start === start && e.message === message)) return;
+        // Avoid duplicate diagnostics on the same span. A `Set` keeps this O(1):
+        // a file where most tokens fail would otherwise be quadratic.
+        const key = `${start}\u0000${message}`;
+        if (this.reportedErrors.has(key)) return;
+        this.reportedErrors.add(key);
         this.errors.push({ message, start, end });
     }
 
@@ -1002,6 +1029,15 @@ class Parser {
     }
 
     private parseType(): TypeRef | undefined {
+        if (!this.enterNesting()) return undefined;
+        try {
+            return this.parseTypeInner();
+        } finally {
+            this.depth--;
+        }
+    }
+
+    private parseTypeInner(): TypeRef | undefined {
         const startPos = this.pos;
         const first = this.current;
         let name = "";
@@ -1179,6 +1215,18 @@ class Parser {
     }
 
     private parseClassMember(): ClassMember | undefined {
+        if (!this.enterNesting()) {
+            if (!this.at(TokenKind.EndOfFile)) this.advance();
+            return undefined;
+        }
+        try {
+            return this.parseClassMemberInner();
+        } finally {
+            this.depth--;
+        }
+    }
+
+    private parseClassMemberInner(): ClassMember | undefined {
         // `friend ...;`
         if (this.at(TokenKind.KwFriend)) {
             this.advance();
@@ -1394,6 +1442,18 @@ class Parser {
     }
 
     private parseStatement(): Statement | undefined {
+        if (!this.enterNesting()) {
+            if (!this.at(TokenKind.EndOfFile)) this.advance();
+            return undefined;
+        }
+        try {
+            return this.parseStatementInner();
+        } finally {
+            this.depth--;
+        }
+    }
+
+    private parseStatementInner(): Statement | undefined {
         switch (this.current.kind) {
             case TokenKind.KwReturn:
                 return this.parseReturn();
@@ -1487,24 +1547,39 @@ class Parser {
     }
 
     private parseIf(): IfStatement {
+        // `else if` chains are parsed as a loop: a generated dispatch table can
+        // hold hundreds of branches, and one stack frame per branch would be a
+        // crash waiting to happen.
         const startPos = this.pos;
-        this.advance();
-        const condition = this.parseParenthesizedCondition();
-        const then = this.parseBody();
-        let elseBranch: Statement | undefined;
-        if (this.match(TokenKind.KwElse)) {
-            if (this.at(TokenKind.KwIf)) {
-                elseBranch = this.parseIf();
-            } else {
-                elseBranch = this.parseBody();
+        const chain: IfStatement[] = [];
+        let branchStart = startPos;
+        for (;;) {
+            this.advance(); // `if`
+            const condition = this.parseParenthesizedCondition();
+            const then = this.parseBody();
+            const node = this.mk<IfStatement>(branchStart, {
+                kind: "if",
+                condition: condition ?? this.errorExpression(branchStart),
+                then: then ?? this.emptyBlock(),
+                else: undefined,
+            });
+            chain.push(node);
+            if (!this.match(TokenKind.KwElse)) break;
+            if (!this.at(TokenKind.KwIf)) {
+                node.else = this.parseBody();
+                break;
             }
+            branchStart = this.pos;
         }
-        return this.mk<IfStatement>(startPos, {
-            kind: "if",
-            condition: condition ?? this.errorExpression(startPos),
-            then: then ?? this.emptyBlock(),
-            else: elseBranch,
-        });
+        // Each node was created before its `else` branch existed, so the ends
+        // are patched from the innermost branch outwards.
+        for (let index = chain.length - 1; index >= 0; index--) {
+            const node = chain[index];
+            if (index > 0) chain[index - 1].else = node;
+            const branchEnd = node.else ? node.else.end : node.then.end;
+            node.end = Math.max(node.end, branchEnd);
+        }
+        return chain[0];
     }
 
     private parseWhile(): WhileStatement {
@@ -1861,6 +1936,15 @@ class Parser {
     // ------------------------------------------------------------------
 
     private parseExpression(): Expression | undefined {
+        if (!this.enterNesting()) return undefined;
+        try {
+            return this.parseExpressionInner();
+        } finally {
+            this.depth--;
+        }
+    }
+
+    private parseExpressionInner(): Expression | undefined {
         const condition = this.parsePipePipe();
         if (!condition) return undefined;
         let result: Expression = condition;
@@ -2011,6 +2095,15 @@ class Parser {
     }
 
     private parseUnary(): Expression | undefined {
+        if (!this.enterNesting()) return undefined;
+        try {
+            return this.parseUnaryInner();
+        } finally {
+            this.depth--;
+        }
+    }
+
+    private parseUnaryInner(): Expression | undefined {
         if (this.atAny(TokenKind.Bang, TokenKind.Tilde, TokenKind.Sub, TokenKind.Plus)) {
             const startPos = this.pos;
             const op = this.advance();
@@ -2235,7 +2328,9 @@ class Parser {
         const assignments: AssignmentExpression[] = [];
         for (;;) {
             const assignStart = this.pos;
-            const target = this.parsePostfix(this.parsePrimary() as Expression);
+            const primary = this.parsePrimary();
+            if (!primary) break;
+            const target = this.parsePostfix(primary);
             if (!target) break;
             if (!this.atAny(...ASSIGNMENT_OPS)) break;
             const op = this.advance();
