@@ -211,6 +211,22 @@ export function localsInScope(file: FileDeclarations, startNode: AstNode | undef
                     ),
                 );
             }
+        } else if (node.kind === "comprehension") {
+            // Comprehension variables are bound per iteration (2.0.0 / 2.4.0) and
+            // are visible in the result expression, the filters and every clause.
+            for (const clause of node.clauses) {
+                if (!clause.type) continue;
+                result.push(
+                    localDecl(
+                        file,
+                        "variable",
+                        clause.name,
+                        typeRefToString(clause.type),
+                        clause.nameToken.start,
+                        clause.nameToken.end,
+                    ),
+                );
+            }
         }
         node = node.parent;
     }

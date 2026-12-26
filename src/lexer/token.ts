@@ -129,6 +129,15 @@ export enum TokenKind {
     KwAppend = "Append",
     KwOther = "other",
     KwFriend = "friend",
+    /** 2.3.0 import form: `from <module> using <names>;`. */
+    KwFrom = "from",
+    /** 2.2.0: `delete obj`. */
+    KwDelete = "delete",
+    /** 2.2.0: `async T f()` and `await expr`. */
+    KwAsync = "async",
+    KwAwait = "await",
+    /** 2.0.0: `tuple[A, B]` / `tuple<A, B>`. */
+    KwTuple = "tuple",
     KwTrue = "true",
     KwFalse = "false",
     KwNull = "null",
@@ -206,6 +215,11 @@ export const KEYWORDS: ReadonlyMap<string, TokenKind> = new Map([
     ["Append", TokenKind.KwAppend],
     ["other", TokenKind.KwOther],
     ["friend", TokenKind.KwFriend],
+    ["from", TokenKind.KwFrom],
+    ["delete", TokenKind.KwDelete],
+    ["async", TokenKind.KwAsync],
+    ["await", TokenKind.KwAwait],
+    ["tuple", TokenKind.KwTuple],
     ["true", TokenKind.KwTrue],
     ["false", TokenKind.KwFalse],
     ["null", TokenKind.KwNull],

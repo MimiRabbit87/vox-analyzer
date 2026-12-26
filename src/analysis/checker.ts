@@ -300,6 +300,24 @@ export function semanticDiagnostics(
             const module = project.resolveUsing(file, using);
             // Unresolved imports are reported separately.
             if (!module) continue;
+            if (using.from) {
+                // `from X using *` imports every public symbol; a named import is
+                // used when any of the selected names is referenced.
+                const label = using.rawPath ?? using.path.join(".");
+                const provided = using.importAll
+                    ? module.file
+                        ? [
+                              ...module.file.topLevel.keys(),
+                              ...module.file.classes.keys(),
+                              ...module.file.enums.keys(),
+                          ]
+                        : []
+                    : (using.names ?? []);
+                if (provided.length > 0 && provided.some((name) => used.names.has(name))) continue;
+                if (provided.length === 0) continue;
+                report(using.start, using.end, `unused import '${label}'`, DiagnosticSeverity.Warning);
+                continue;
+            }
             if (isImportAll(using)) {
                 if (!module.file) continue;
                 const provided = [

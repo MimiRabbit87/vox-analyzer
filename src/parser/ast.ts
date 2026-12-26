@@ -77,6 +77,13 @@ export interface UsingDecl extends NodeBase {
     /** Optional alias (`using Code.math as m;`), if supported by the grammar. */
     alias?: string;
     aliasToken?: Token;
+    /** 2.3.0: `from <module> using a, b;` — names imported without a prefix. */
+    from?: boolean;
+    /** Names selected by a `from` import (empty when `from ... using *`). */
+    names?: string[];
+    nameTokens?: Token[];
+    /** The module path as written, e.g. `.sub`, `..GameNode`, `Code/window`. */
+    rawPath?: string;
 }
 
 export interface VariableDeclarator extends NodeBase {
@@ -85,6 +92,17 @@ export interface VariableDeclarator extends NodeBase {
     nameToken: Token;
     initializer?: Expression;
     constraint?: Constraint;
+    /** 2.4.0 read/write accessors: `int count : read { ... }, write { ... } = 0;` */
+    accessors?: VariableAccessor[];
+}
+
+/** One `read` / `write` accessor of a variable declaration. */
+export interface VariableAccessor extends NodeBase {
+    kind: "accessor";
+    accessor: "read" | "write";
+    accessorToken: Token;
+    /** Custom body; absent for `: read, write`. */
+    body?: Block;
 }
 
 export interface Constraint extends NodeBase {
@@ -188,6 +206,18 @@ export interface ClassDecl extends NodeBase {
     isAppend: boolean;
     isCanAppend: boolean;
     typeParams: string[];
+    /** 2.4.0 `friend hp : read;` / `friend * : write;` permissions. */
+    friends?: FriendPermission[];
+}
+
+/** A `friend <name> : read, write;` declaration inside a `CanAppend` class. */
+export interface FriendPermission {
+    name: string;
+    nameToken?: Token;
+    read: boolean;
+    write: boolean;
+    start: number;
+    end: number;
 }
 
 export interface NamespaceDecl extends NodeBase {
@@ -382,6 +412,28 @@ export interface ListLiteral extends NodeBase {
     elements: Expression[];
 }
 
+/** `[result; int x in range(10) when x > 2, int y = f(x)]` (2.0.0 / 2.4.0). */
+export interface ListComprehension extends NodeBase {
+    kind: "comprehension";
+    result: Expression;
+    clauses: ComprehensionClause[];
+    /** `when` filter. */
+    condition?: Expression;
+    /** `while` break condition. */
+    whileCondition?: Expression;
+}
+
+/** One `Type name in iterable` or (2.4.0) `Type name = value` clause. */
+export interface ComprehensionClause extends NodeBase {
+    kind: "comprehensionClause";
+    type?: TypeRef;
+    name: string;
+    nameToken: Token;
+    iterable?: Expression;
+    value?: Expression;
+    isAssignment: boolean;
+}
+
 export interface DictEntry extends NodeBase {
     kind: "dictEntry";
     key: Expression;
@@ -516,6 +568,7 @@ export type Expression =
     | OtherExpression
     | Literal
     | ListLiteral
+    | ListComprehension
     | DictLiteral
     | MemberAccess
     | IndexAccess
@@ -576,6 +629,8 @@ export type AstNode =
     | Attribute
     | UsingDecl
     | VariableDeclarator
+    | VariableAccessor
+    | ComprehensionClause
     | Constraint
     | EnumMember
     | SwitchCase
@@ -610,6 +665,10 @@ export function forEachChild(node: AstNode, visit: (child: AstNode) => void): vo
         case "declarator":
             if (node.initializer) visit(node.initializer);
             if (node.constraint) visit(node.constraint);
+            node.accessors?.forEach(visit);
+            return;
+        case "accessor":
+            if (node.body) visit(node.body);
             return;
         case "constraint":
             node.args.forEach(visit);
@@ -723,6 +782,17 @@ export function forEachChild(node: AstNode, visit: (child: AstNode) => void): vo
             return;
         case "list":
             node.elements.forEach(visit);
+            return;
+        case "comprehension":
+            visit(node.result);
+            node.clauses.forEach(visit);
+            if (node.condition) visit(node.condition);
+            if (node.whileCondition) visit(node.whileCondition);
+            return;
+        case "comprehensionClause":
+            if (node.type) visit(node.type);
+            if (node.iterable) visit(node.iterable);
+            if (node.value) visit(node.value);
             return;
         case "dict":
             node.entries.forEach(visit);

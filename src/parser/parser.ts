@@ -33,6 +33,8 @@ import {
     LambdaExpression,
     ListLiteral,
     Literal,
+    ListComprehension,
+    ComprehensionClause,
     MemberAccess,
     NamespaceDecl,
     NestedFunctionStatement,
@@ -52,10 +54,12 @@ import {
     TypeRef,
     UnaryExpression,
     UsingDecl,
+    VariableAccessor,
     VariableDecl,
     VariableDeclarator,
     WhileStatement,
     WithStatement,
+    FriendPermission,
 } from "./ast";
 import { forEachChild } from "./ast";
 
@@ -110,6 +114,7 @@ const CONTAINER_TYPES = new Set<TokenKind>([
     TokenKind.KwFinalList,
     TokenKind.KwDict,
     TokenKind.KwFinalDict,
+    TokenKind.KwTuple,
 ]);
 
 /** Keywords that can never start a statement expression. */
@@ -177,6 +182,7 @@ class Parser {
     private readonly knownTypes = new Set<string>();
     private readonly silentStack: boolean[] = [];
     private readonly reportedErrors = new Set<string>();
+    private readonly pendingFriends: FriendPermission[] = [];
     private steps = 0;
     private readonly stepBudget: number;
     private runawayToken: Token | undefined;
@@ -411,6 +417,7 @@ class Parser {
 
     private parseTopLevelItem(): Statement | UsingDecl | undefined {
         if (this.at(TokenKind.Using)) return this.parseUsing();
+        if (this.at(TokenKind.KwFrom)) return this.parseFromUsing();
         if (this.at(TokenKind.At)) {
             const attributes = this.parseAttributes();
             return this.parseAfterAttributes(attributes);
@@ -428,6 +435,12 @@ class Parser {
         let access: "public" | "private" | "protected" | undefined;
         while (this.atAny(TokenKind.KwPublic, TokenKind.KwPrivate, TokenKind.KwProtected)) {
             access = this.advance().value as "public" | "private" | "protected";
+        }
+        // 2.2.0: `async T f()` — an async function returns Task<T>.
+        let isAsync = false;
+        if (this.at(TokenKind.KwAsync)) {
+            isAsync = true;
+            this.advance();
         }
         const templateParams = this.parseTemplatePrefix();
 
@@ -489,7 +502,7 @@ class Parser {
         if (this.at(TokenKind.KwSignal)) return this.parseSignal();
 
         if (this.startsDeclaration()) {
-            return this.parseDeclaration(true, attributes, isModify, templateParams, access);
+            return this.parseDeclaration(true, attributes, isModify, templateParams, access, isAsync);
         }
         return this.parseStatement();
     }
@@ -502,7 +515,7 @@ class Parser {
         let importAll = false;
         while (!this.at(TokenKind.Semicolon) && !this.at(TokenKind.EndOfFile)) {
             const token = this.advance();
-            if (token.kind === TokenKind.Dot) continue;
+            if (token.kind === TokenKind.Dot || token.kind === TokenKind.Div) continue;
             if (token.kind === TokenKind.Mul) {
                 importAll = true;
                 continue;
@@ -523,6 +536,71 @@ class Parser {
         this.expect(TokenKind.Semicolon, "Expected ';' after 'using' declaration");
         if (path.join(".") === "Code") importAll = true;
         return this.mk<UsingDecl>(startPos, { kind: "using", path, pathTokens, importAll });
+    }
+
+    /**
+     * 2.3.0 `from <module path> using <name>[, <name>...];` (2.3.0 import form).
+     *
+     *     from Code.time using now, sleep;
+     *     from Code.random using (Random, shuffle);
+     *     from .GameNode using GameNode;
+     *     from .. using boot;
+     *     from Code.random using *;
+     */
+    private parseFromUsing(): UsingDecl {
+        const startPos = this.pos;
+        this.advance(); // from
+        const pathTokens: Token[] = [];
+        const path: string[] = [];
+        let rawPath = "";
+        while (
+            !this.at(TokenKind.Using) &&
+            !this.at(TokenKind.Semicolon) &&
+            !this.at(TokenKind.EndOfFile)
+        ) {
+            const token = this.advance();
+            pathTokens.push(token);
+            rawPath += token.text;
+            if (token.kind === TokenKind.Identifier) path.push(token.value);
+        }
+        if (!this.at(TokenKind.Using)) {
+            this.error("Expected 'using' after 'from'");
+        } else {
+            this.advance();
+        }
+        // Optional parentheses around the name list.
+        const parenthesized = this.match(TokenKind.LParen);
+        const names: string[] = [];
+        const nameTokens: Token[] = [];
+        let importAll = false;
+        if (this.at(TokenKind.Mul)) {
+            importAll = true;
+            this.advance();
+        } else {
+            while (this.at(TokenKind.Identifier)) {
+                const token = this.advance();
+                names.push(token.value);
+                nameTokens.push(token);
+                if (!this.match(TokenKind.Comma)) break;
+            }
+        }
+        if (parenthesized) this.expect(TokenKind.RParen, "Expected ')' after imported names");
+        this.expect(TokenKind.Semicolon, "Expected ';' after 'from ... using' declaration");
+        if (names.length === 0 && !importAll) {
+            this.error("Expected at least one name in 'from ... using ...'");
+        }
+        const normalized = rawPath.replace(/\.v(oxs)?$/i, "").split("/");
+        const segments = normalized[0]?.startsWith(".") ? [] : normalized.flatMap((part) => part.split(".")).filter(Boolean);
+        return this.mk<UsingDecl>(startPos, {
+            kind: "using",
+            path: segments.length > 0 ? segments : path,
+            pathTokens,
+            importAll,
+            from: true,
+            names,
+            nameTokens,
+            rawPath,
+        });
     }
 
     private parseNamespace(access?: "public" | "private" | "protected"): NamespaceDecl {
@@ -810,6 +888,7 @@ class Parser {
         isModify: boolean,
         templateParams: string[],
         access?: "public" | "private" | "protected",
+        isAsync = false,
     ): Declaration | undefined {
         const startPos = this.pos;
         const isConst = this.match(TokenKind.KwConst);
@@ -830,6 +909,7 @@ class Parser {
                 isModify,
                 templateParams,
                 access,
+                isAsync,
                 isStatic: false,
                 isOverride: false,
                 isAbstract: false,
@@ -864,6 +944,7 @@ class Parser {
     }
 
     private parseDeclaratorRest(startPos: number, nameToken: Token): VariableDeclarator {
+        const accessors = this.atVariableAccessors() ? this.parseAccessors() : undefined;
         let constraint: Constraint | undefined;
         if (this.at(TokenKind.ArrowRight)) {
             constraint = this.parseConstraint();
@@ -878,7 +959,86 @@ class Parser {
             nameToken,
             initializer,
             constraint,
+            accessors,
         });
+    }
+
+    /** True at `: read` / `: write` after a variable name (2.4.0). */
+    private atVariableAccessors(): boolean {
+        const next = this.peek(1);
+        return (
+            this.at(TokenKind.Colon) &&
+            next.kind === TokenKind.Identifier &&
+            (next.value === "read" || next.value === "write")
+        );
+    }
+
+    private parseAccessors(): VariableAccessor[] {
+        const result: VariableAccessor[] = [];
+        this.advance(); // ':'
+        for (;;) {
+            const accessStart = this.pos;
+            if (!this.at(TokenKind.Identifier)) {
+                this.error("Expected 'read' or 'write' after ':'");
+                break;
+            }
+            const token = this.advance();
+            const accessor: "read" | "write" = token.value === "read" ? "read" : "write";
+            let body: Block | undefined;
+            if (this.at(TokenKind.LBrace)) body = this.parseBlock();
+            result.push(
+                this.mk<VariableAccessor>(accessStart, {
+                    kind: "accessor",
+                    accessor,
+                    accessorToken: token,
+                    body,
+                }),
+            );
+            if (!this.match(TokenKind.Comma)) break;
+        }
+        return result;
+    }
+
+    /** 2.4.0 `friend hp : read;` / `friend * : read, write;` inside a class. */
+    private parseFriendDeclaration(): void {
+        const startPos = this.pos;
+        this.advance(); // friend
+        const names: { name: string; token?: Token }[] = [];
+        if (this.at(TokenKind.Mul)) {
+            this.advance();
+            names.push({ name: "*" });
+        } else {
+            do {
+                if (!this.at(TokenKind.Identifier)) {
+                    this.error("Expected method name after 'friend'");
+                    break;
+                }
+                const token = this.advance();
+                names.push({ name: token.value, token });
+            } while (this.match(TokenKind.Comma));
+        }
+        let read = true;
+        let write = true;
+        if (this.match(TokenKind.Colon)) {
+            read = false;
+            write = false;
+            do {
+                if (!this.at(TokenKind.Identifier)) {
+                    this.error("Expected 'read' or 'write' after ':' in friend declaration");
+                    break;
+                }
+                const permission = this.advance();
+                if (permission.value === "read") read = true;
+                else if (permission.value === "write") write = true;
+                else this.error(`friend permission must be 'read' or 'write', got '${permission.value}'`);
+            } while (this.match(TokenKind.Comma));
+        }
+        this.expect(TokenKind.Semicolon, "Expected ';' after friend declaration");
+        const start = this.tokens[startPos].start;
+        const end = this.prevEnd();
+        for (const entry of names) {
+            this.pendingFriends.push({ name: entry.name, nameToken: entry.token, read, write, start, end });
+        }
     }
     private parseConstraint(): Constraint {
         const startPos = this.pos;
@@ -942,6 +1102,7 @@ class Parser {
             isModify: boolean;
             templateParams: string[];
             access: "public" | "private" | "protected" | "friend" | undefined;
+            isAsync?: boolean;
             isStatic: boolean;
             isOverride: boolean;
             isAbstract: boolean;
@@ -1005,7 +1166,7 @@ class Parser {
             isOverride: options.isOverride,
             isAbstract: options.isAbstract,
             isConst: options.isConst || isConst,
-            isAsync: false,
+            isAsync: options.isAsync === true,
             subscribesTo,
             typeParams: options.templateParams,
             isPrototype,
@@ -1132,13 +1293,16 @@ class Parser {
             this.expect(TokenKind.RBracket, "Expected ']' after tuple element types");
         } else if (this.at(TokenKind.Less)) {
             this.advance();
-            const arg = this.parseType();
-            if (arg) args.push(arg);
-            else this.error("Expected type argument");
-            while (this.match(TokenKind.Comma)) {
-                const next = this.parseType();
-                if (next) args.push(next);
-                else break;
+            // `new Box<>()` — empty generic arguments are inferred (2.2.0).
+            if (!this.at(TokenKind.Greater) && !this.at(TokenKind.Shr)) {
+                const arg = this.parseType();
+                if (arg) args.push(arg);
+                else this.error("Expected type argument");
+                while (this.match(TokenKind.Comma)) {
+                    const next = this.parseType();
+                    if (next) args.push(next);
+                    else break;
+                }
             }
             if (this.at(TokenKind.Greater)) this.advance();
             else this.eatGreater();
@@ -1249,6 +1413,7 @@ class Parser {
         }
 
         const members: ClassMember[] = [];
+        const friendMark = this.pendingFriends.length;
         if (this.expect(TokenKind.LBrace, "Expected '{' to open class body")) {
             while (!this.at(TokenKind.RBrace) && !this.at(TokenKind.EndOfFile)) {
                 const before = this.pos;
@@ -1258,6 +1423,7 @@ class Parser {
             }
             this.expect(TokenKind.RBrace, "Expected '}' to close class body");
         }
+        const friends = this.pendingFriends.splice(friendMark);
 
         const doc = this.docFor(this.tokens[startPos].start);
         return this.mk<ClassDecl>(startPos, {
@@ -1274,6 +1440,7 @@ class Parser {
             isAppend: options.isAppend,
             isCanAppend: options.isCanAppend,
             typeParams: options.templateParams,
+            friends: friends.length > 0 ? friends : undefined,
         });
     }
 
@@ -1290,17 +1457,9 @@ class Parser {
     }
 
     private parseClassMemberInner(): ClassMember | undefined {
-        // `friend ...;`
+        // `friend ...;` / `friend hp : read, write;`
         if (this.at(TokenKind.KwFriend)) {
-            this.advance();
-            if (this.at(TokenKind.Mul)) this.advance();
-            else {
-                while (this.at(TokenKind.Identifier)) {
-                    this.advance();
-                    if (!this.match(TokenKind.Comma)) break;
-                }
-            }
-            this.match(TokenKind.Semicolon);
+            this.parseFriendDeclaration();
             return undefined;
         }
 
@@ -1308,6 +1467,17 @@ class Parser {
         let access: "public" | "private" | "protected" | undefined;
         while (this.atAny(TokenKind.KwPublic, TokenKind.KwPrivate, TokenKind.KwProtected)) {
             access = this.advance().value as "public" | "private" | "protected";
+        }
+        // 2.4.0: `friend hp : read;` — permission for Append classes.
+        if (this.at(TokenKind.KwFriend)) {
+            this.parseFriendDeclaration();
+            return undefined;
+        }
+        // 2.2.0: `public async Task<T> f()` / `public async T f()`.
+        let isAsync = false;
+        if (this.at(TokenKind.KwAsync)) {
+            isAsync = true;
+            this.advance();
         }
 
         const templateParams = this.parseTemplatePrefix();
@@ -1404,6 +1574,7 @@ class Parser {
                 isModify: false,
                 templateParams,
                 access,
+                isAsync,
                 isStatic,
                 isOverride,
                 isAbstract,
@@ -1574,7 +1745,9 @@ class Parser {
             this.at(TokenKind.KwSelf) ||
             this.at(TokenKind.KwSuper) ||
             this.at(TokenKind.KwOther) ||
-            this.at(TokenKind.KwNew)
+            this.at(TokenKind.KwNew) ||
+            this.at(TokenKind.KwAwait) ||
+            this.at(TokenKind.KwDelete)
         ) {
             return this.parseExpressionStatement();
         }
@@ -2492,6 +2665,21 @@ class Parser {
                 token,
             });
         }
+        if (token.kind === TokenKind.KwAwait) {
+            this.advance();
+            const operand = this.parseUnary();
+            return this.mk<UnaryExpression>(startPos, {
+                kind: "unary",
+                operator: "await",
+                operand: operand ?? this.errorExpression(startPos),
+            });
+        }
+        if (token.kind === TokenKind.KwDelete) {
+            this.advance();
+            const primary = this.parsePrimary();
+            const operand = primary ? this.parsePostfix(primary) : this.errorExpression(startPos);
+            return this.mk<UnaryExpression>(startPos, { kind: "unary", operator: "delete", operand });
+        }
         if (token.kind === TokenKind.KwSelf) {
             this.advance();
             return this.mk<Expression>(startPos, { kind: "self", token });
@@ -2574,6 +2762,7 @@ class Parser {
         }
         if (token.kind === TokenKind.LBracket) {
             this.advance();
+            if (this.looksLikeComprehension()) return this.parseComprehension(startPos);
             const elements: Expression[] = [];
             if (!this.at(TokenKind.RBracket)) {
                 do {
@@ -2611,6 +2800,148 @@ class Parser {
         // Anything else cannot start an expression: report once and stop.
         this.error(`Expected an expression but found ${describe(token)}`);
         return undefined;
+    }
+
+    /** True when the bracket just past `[` contains a top-level `;`. */
+    private looksLikeComprehension(): boolean {
+        let depth = 0;
+        for (let index = this.pos; index < this.tokens.length; index++) {
+            const kind = this.tokens[index].kind;
+            if (kind === TokenKind.LParen || kind === TokenKind.LBracket || kind === TokenKind.LBrace) {
+                depth++;
+            } else if (kind === TokenKind.RParen || kind === TokenKind.RBracket || kind === TokenKind.RBrace) {
+                if (depth === 0) return false;
+                depth--;
+            } else if (kind === TokenKind.Semicolon && depth === 0) {
+                return true;
+            } else if (kind === TokenKind.EndOfFile) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * `[result; int x in range(10), int y = f(x) ; when cond ; while cond]`.
+     * 2.4.0 adds the typed assignment clause (`int y = f(x)`).
+     */
+    private parseComprehension(startPos: number): ListComprehension {
+        const result = this.parseExpression() ?? this.errorExpression(startPos);
+        this.expect(TokenKind.Semicolon, "Expected ';' after the comprehension expression");
+        const clauses: ComprehensionClause[] = [];
+        if (this.match(TokenKind.LParen)) {
+            // `(int x, y; x in A, y in B)` — declarations sharing one type.
+            const declared: { name: string; type: TypeRef }[] = [];
+            let lastType: TypeRef | undefined;
+            while (!this.at(TokenKind.Semicolon) && !this.at(TokenKind.RParen) && !this.at(TokenKind.EndOfFile)) {
+                const shared =
+                    lastType !== undefined &&
+                    this.at(TokenKind.Identifier) &&
+                    (this.peek(1).kind === TokenKind.Comma || this.peek(1).kind === TokenKind.Semicolon);
+                const type = shared ? lastType : this.parseType();
+                if (!type) {
+                    this.error("Expected a type in the list comprehension");
+                    break;
+                }
+                if (!this.at(TokenKind.Identifier)) {
+                    this.error("Expected a variable name in the list comprehension");
+                    break;
+                }
+                const nameToken = this.advance();
+                declared.push({ name: nameToken.value, type });
+                lastType = type;
+                if (!this.match(TokenKind.Comma)) break;
+            }
+            this.expect(TokenKind.Semicolon, "Expected ';' after the comprehension variables");
+            do {
+                this.parseComprehensionClause(
+                    clauses,
+                    (name) => declared.find((entry) => entry.name === name)?.type,
+                );
+                if (!this.match(TokenKind.Comma)) break;
+            } while (!this.at(TokenKind.RParen) && !this.at(TokenKind.EndOfFile));
+            this.expect(TokenKind.RParen, "Expected ')' after the comprehension variables");
+        } else {
+            do {
+                this.parseComprehensionClause(clauses, () => undefined);
+                if (!this.match(TokenKind.Comma)) break;
+            } while (!this.at(TokenKind.EndOfFile));
+        }
+
+        let condition: Expression | undefined;
+        let whileCondition: Expression | undefined;
+        this.match(TokenKind.Semicolon);
+        if (this.at(TokenKind.Identifier) && this.current.value === "when") {
+            this.advance();
+            condition = this.parseExpression();
+            this.match(TokenKind.Semicolon);
+        }
+        if (this.at(TokenKind.KwWhile)) {
+            this.advance();
+            whileCondition = this.parseExpression();
+            this.match(TokenKind.Semicolon);
+        }
+        this.expect(TokenKind.RBracket, "Expected ']' to close the list comprehension");
+        return this.mk<ListComprehension>(startPos, {
+            kind: "comprehension",
+            result,
+            clauses,
+            condition,
+            whileCondition,
+        });
+    }
+
+    private parseComprehensionClause(
+        clauses: ComprehensionClause[],
+        typeFor: (name: string) => TypeRef | undefined,
+    ): void {
+        const clauseStart = this.pos;
+        let type: TypeRef | undefined;
+        if (
+            this.at(TokenKind.Identifier) &&
+            (this.peek(1).kind === TokenKind.KwIn || this.peek(1).kind === TokenKind.Equal)
+        ) {
+            // Shared-type shorthand: `(int x, y; x in A, y in B)`.
+            type = typeFor(this.current.value);
+        } else {
+            type = this.parseType();
+        }
+        if (!type) {
+            this.error("Expected a type in the list comprehension");
+            return;
+        }
+        if (!this.at(TokenKind.Identifier)) {
+            this.error("Expected a variable name in the list comprehension");
+            return;
+        }
+        const nameToken = this.advance();
+        if (this.match(TokenKind.KwIn)) {
+            const iterable = this.parseExpression();
+            clauses.push(
+                this.mk<ComprehensionClause>(clauseStart, {
+                    kind: "comprehensionClause",
+                    type,
+                    name: nameToken.value,
+                    nameToken,
+                    iterable,
+                    isAssignment: false,
+                }),
+            );
+        } else if (this.match(TokenKind.Equal)) {
+            const value = this.parseExpression();
+            clauses.push(
+                this.mk<ComprehensionClause>(clauseStart, {
+                    kind: "comprehensionClause",
+                    type: type ?? typeFor(nameToken.value),
+                    name: nameToken.value,
+                    nameToken,
+                    value,
+                    isAssignment: true,
+                }),
+            );
+        } else {
+            this.error("Expected 'in' or '=' in the list comprehension");
+        }
     }
 
     private parseParenthesizedOrCast(): Expression | undefined {

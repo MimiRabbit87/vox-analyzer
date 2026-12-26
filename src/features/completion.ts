@@ -18,6 +18,11 @@ import {
 
 const KEYWORD_ITEMS: [string, string][] = [
     ["using", "import a module"],
+    ["from", "import selected names"],
+    ["delete", "delete an object"],
+    ["async", "declare an async function"],
+    ["await", "await an async result"],
+    ["tuple", "fixed-size tuple type"],
     ["class", "declare a class"],
     ["struct", "declare a struct"],
     ["interface", "declare an interface"],

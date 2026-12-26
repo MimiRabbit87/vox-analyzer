@@ -6,6 +6,7 @@ import test from "node:test";
 import { analyzeFile } from "../index/declarations";
 import { ProjectIndex } from "../index/project";
 import { semanticDiagnostics } from "../analysis/checker";
+import { walkAst } from "../parser/ast";
 import { STDLIB, hasStdlib } from "./paths";
 
 function parseOnly(source: string) {
@@ -85,6 +86,168 @@ test("resolves a package alias without using, like Code.window.animation does", 
         assert.deepEqual(file.errors, []);
         const messages = semanticDiagnostics(project, file).map((diagnostic) => diagnostic.message);
         assert.deepEqual(messages, []);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("parses 2.4 read/write accessors", () => {
+    const file = parseOnly(
+        "int raw = 0;\nint count : read { return raw; }, write { raw = value; } = 0;\nstring a : read, write;\n",
+    );
+    assert.deepEqual(
+        file.errors.map((error) => error.message),
+        [],
+    );
+    const variable = file.program.body.find(
+        (node) => node.kind === "variable" && node.declarators[0]?.name === "count",
+    );
+    assert.ok(variable && variable.kind === "variable");
+    const accessors = variable.declarators[0].accessors;
+    assert.equal(accessors?.length, 2);
+    assert.equal(accessors?.[0].accessor, "read");
+    assert.ok(accessors?.[0].body);
+});
+
+test("parses 2.4 friend permissions", () => {
+    const file = parseOnly(
+        [
+            "CanAppend class Player {",
+            "    friend hp;",
+            "    private int hp = 100;",
+            "    friend mp : write;",
+            "    friend * : read;",
+            "}",
+        ].join("\n"),
+    );
+    assert.deepEqual(
+        file.errors.map((error) => error.message),
+        [],
+    );
+    const cls = file.program.body.find((node) => node.kind === "class");
+    assert.ok(cls && cls.kind === "class");
+    assert.deepEqual(
+        cls.friends?.map((friend) => [friend.name, friend.read, friend.write]),
+        [
+            ["hp", true, true],
+            ["mp", false, true],
+            ["*", true, false],
+        ],
+    );
+});
+
+test("parses list comprehensions including 2.4 assignment bindings", () => {
+    const file = parseOnly(
+        [
+            "using Code;",
+            "List<int> evens = [x * 2; int x in range(10)];",
+            "List<int> filtered = [x; int x in range(10) when x % 2 == 0 while x < 5];",
+            "List<string> names = [",
+            "    name;",
+            "    int i in range(9),",
+            '    string name = "rock" + i + ".png",',
+            "    int odd = i % 2",
+            "    ; when odd == 1",
+            "];",
+        ].join("\n"),
+    );
+    assert.deepEqual(
+        file.errors.map((error) => error.message),
+        [],
+    );
+    const comprehensions: { clauses: { isAssignment: boolean }[] }[] = [];
+    walkAst(file.program, (node) => {
+        if (node.kind === "comprehension") comprehensions.push(node);
+    });
+    assert.equal(comprehensions.length, 3);
+    assert.ok(comprehensions[2].clauses.some((clause) => clause.isAssignment));
+});
+
+test("parses async functions, await, delete and tuple", () => {
+    const file = parseOnly(
+        [
+            "tuple[int, string] t;",
+            "async void run() { await work(); }",
+            "void f() { int[] xs = [1, 2]; delete xs; }",
+        ].join("\n"),
+    );
+    assert.deepEqual(
+        file.errors.map((error) => error.message),
+        [],
+    );
+    const run = file.program.body.find(
+        (node) => node.kind === "function" && node.name === "run",
+    );
+    assert.ok(run && run.kind === "function");
+    assert.equal(run.isAsync, true);
+});
+
+test("parses generic classes and new Box<>()", () => {
+    const file = parseOnly(
+        [
+            "template <typename T>",
+            "class Box {",
+            "    public T value;",
+            "}",
+            "Box<int> b = new Box<int>();",
+            "Box<int> c = new Box<>();",
+            "Box<int> d = new Box();",
+        ].join("\n"),
+    );
+    assert.deepEqual(
+        file.errors.map((error) => error.message),
+        [],
+    );
+});
+
+test("resolves from-imports including relative paths", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vox-lsp-from-"));
+    try {
+        fs.mkdirSync(path.join(dir, "game", "levels"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "game", "_init_.v"), "void boot() { }\n");
+        fs.writeFileSync(
+            path.join(dir, "game", "GameNode.v"),
+            "class GameNode {\n    public int id = 0;\n}\nvoid spawn(GameNode parent) { }\n",
+        );
+        const source = [
+            "from ..GameNode using GameNode, spawn;",
+            "from .. using boot;",
+            "GameNode n = new GameNode();",
+            "spawn(n);",
+            "boot();",
+        ].join("\n");
+        const filePath = path.join(dir, "game", "levels", "level1.v");
+        fs.writeFileSync(filePath, source);
+        const project = new ProjectIndex({ workspaceRoot: dir });
+        const file = project.setFile(filePath, source);
+        assert.deepEqual(
+            file.errors.map((error) => error.message),
+            [],
+        );
+        assert.deepEqual(
+            project.importsFor(file).errors.map((error) => error.message),
+            [],
+        );
+        assert.deepEqual(
+            semanticDiagnostics(project, file).map((diagnostic) => diagnostic.message),
+            [],
+        );
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("comprehension variables resolve inside the comprehension", { skip: !hasStdlib }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vox-lsp-comp-"));
+    try {
+        const source = "using Code;\nList<int> evens = [x * 2; int x in range(10)];\n";
+        const filePath = path.join(dir, "main.v");
+        fs.writeFileSync(filePath, source);
+        const project = new ProjectIndex({ stdlibPath: STDLIB, workspaceRoot: dir });
+        const file = project.setFile(filePath, source);
+        const messages = semanticDiagnostics(project, file).map((diagnostic) => diagnostic.message);
+        assert.ok(!messages.some((message) => message.includes("'x'")), messages.join("\n"));
+        assert.ok(!messages.some((message) => message.includes("unknown type")), messages.join("\n"));
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }

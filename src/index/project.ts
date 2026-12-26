@@ -1,7 +1,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { URI } from "vscode-uri";
-import { FileDeclarations, analyzeFile } from "./declarations";
+import {
+    ClassInfo,
+    DeclInfo,
+    EnumInfo,
+    FileDeclarations,
+    analyzeFile,
+} from "./declarations";
 import { ModuleResolver } from "./module-resolver";
 import { UsingDecl } from "../parser/ast";
 
@@ -231,14 +237,16 @@ export class ProjectIndex {
         };
         const visited = new Set<string>();
 
-        const visit = (module: ModuleInfo, flat: boolean): void => {
+        const visit = (module: ModuleInfo, flat: boolean, withAliases = true): void => {
             module.isFlat = module.isFlat || flat;
             if (visited.has(module.namespace)) return;
             visited.add(module.namespace);
             info.modules.push(module);
-            for (const alias of module.aliases) {
-                if (!info.aliasModules.has(alias)) info.aliasModules.set(alias, module);
-                else if (flat) info.aliasModules.set(alias, module);
+            if (withAliases) {
+                for (const alias of module.aliases) {
+                    if (!info.aliasModules.has(alias)) info.aliasModules.set(alias, module);
+                    else if (flat) info.aliasModules.set(alias, module);
+                }
             }
             if (flat) info.flatModules.push(module);
             if (!module.file) return;
@@ -251,17 +259,66 @@ export class ProjectIndex {
         for (const using of file.using) {
             const module = this.resolveUsing(file, using);
             if (!module) {
+                // The compiler words the two import forms differently.
+                const label = using.from ? (using.rawPath ?? using.path.join(".")) : using.path.join(".");
                 info.errors.push({
                     using,
-                    message: `Cannot find module '${using.path.join(".")}'`,
+                    message: using.from
+                        ? `Cannot import module '${label}'`
+                        : `Cannot find module '${label}'`,
                 });
                 continue;
             }
-            visit(module, isImportAll(using));
+            if (using.from && !using.importAll) {
+                // 2.3.0 `from X using a, b;` — only those names become visible,
+                // and the module itself does not gain a prefix alias.
+                const named = this.namedImportModule(module, using, info.errors);
+                if (named) {
+                    info.modules.push(named);
+                    info.flatModules.push(named);
+                }
+                continue;
+            }
+            visit(module, isImportAll(using) || using.from === true, using.from !== true);
         }
 
         this.importCache.set(file.path, info);
         return info;
+    }
+
+    /**
+     * Builds the flat view of a `from X using a, b;` import: the module's
+     * declarations limited to the selected public names.
+     */
+    private namedImportModule(
+        module: ModuleInfo,
+        using: UsingDecl,
+        errors: ImportError[],
+    ): ModuleInfo | undefined {
+        const file = module.file;
+        if (!file) return undefined;
+        const names = using.names ?? [];
+        const topLevel = new Map<string, DeclInfo[]>();
+        const classes = new Map<string, ClassInfo>();
+        const enums = new Map<string, EnumInfo>();
+        for (const name of names) {
+            const declarations = file.topLevel.get(name)?.filter((decl) => decl.access !== "private");
+            if (declarations && declarations.length > 0) topLevel.set(name, declarations);
+            const classInfo = file.classes.get(name);
+            if (classInfo && classInfo.decl.access !== "private") classes.set(name, classInfo);
+            const enumInfo = file.enums.get(name);
+            if (enumInfo && enumInfo.decl.access !== "private") enums.set(name, enumInfo);
+            if (!topLevel.has(name) && !classes.has(name) && !enums.has(name)) {
+                const label = using.rawPath ?? module.id;
+                errors.push({ using, message: `module '${label}' has no public symbol '${name}'` });
+            }
+        }
+        return {
+            ...module,
+            aliases: [],
+            isFlat: true,
+            file: { ...file, topLevel, classes, enums },
+        };
     }
 
     /**
@@ -282,8 +339,22 @@ export class ProjectIndex {
     }
 
     resolveUsing(from: FileDeclarations, using: UsingDecl): ModuleInfo | undefined {
-        const id = using.path.filter((segment) => segment !== "*").join(".");
-        if (!id) return undefined;
+        if (using.from && using.rawPath && using.rawPath.startsWith(".")) {
+            return this.resolveRelativeUsing(from, using);
+        }
+        const baseId = using.path.filter((segment) => segment !== "*").join(".");
+        if (!baseId) return undefined;
+        // `from window.screen using ...` may omit the `Code.` prefix.
+        const ids = [baseId];
+        if (using.from && !baseId.startsWith("Code.")) ids.push(`Code.${baseId}`);
+        for (const id of ids) {
+            const resolved = this.resolveModuleId(from, id);
+            if (resolved) return resolved;
+        }
+        return undefined;
+    }
+
+    private resolveModuleId(from: FileDeclarations, id: string): ModuleInfo | undefined {
         // Cached stdlib modules avoid a second parse and keep the id stable.
         if (this.stdlibRoot) {
             this.ensureStdlib();
@@ -310,6 +381,69 @@ export class ProjectIndex {
             path: resolved.path,
             file,
             aliases: aliasesOf(id),
+            isFlat: false,
+            backing: [],
+        };
+    }
+
+    /**
+     * 2.3.0 relative import: `.`, `.sub`, `..`, `../..`, `..GameNode`, ...
+     * Resolution follows the compiler: `<dir>.v` / `<dir>.voxs` first, then
+     * `<dir>/_init_.v`, then `<dir>/<dirname>.v`.
+     */
+    private resolveRelativeUsing(from: FileDeclarations, using: UsingDecl): ModuleInfo | undefined {
+        const rawPath = (using.rawPath ?? "").replace(/\.v(oxs)?$/i, "");
+        let index = 0;
+        let up = 0;
+        while (index < rawPath.length && rawPath[index] === ".") {
+            if (rawPath[index + 1] === ".") {
+                up++;
+                index += 2;
+            } else {
+                index++;
+            }
+            if (rawPath[index] === "/") index++;
+        }
+        const sub = rawPath.slice(index);
+        let dir = path.dirname(from.path);
+        for (let level = 0; level < up; level++) dir = path.dirname(dir);
+        if (sub) dir = path.join(dir, ...sub.split("/").filter(Boolean));
+
+        const exists = (candidate: string): boolean => {
+            try {
+                return fs.statSync(candidate).isFile();
+            } catch {
+                return false;
+            }
+        };
+
+        const candidates: string[] = [];
+        for (const extension of [".v", ".voxs"]) {
+            if (sub && exists(dir + extension)) candidates.push(dir + extension);
+        }
+        if (candidates.length === 0) {
+            for (const extension of [".v", ".voxs"]) {
+                if (exists(path.join(dir, `_init_${extension}`))) candidates.push(path.join(dir, `_init_${extension}`));
+            }
+        }
+        if (candidates.length === 0) {
+            const name = path.basename(dir);
+            for (const extension of [".v", ".voxs"]) {
+                if (exists(path.join(dir, `${name}${extension}`))) candidates.push(path.join(dir, `${name}${extension}`));
+            }
+        }
+        const target = candidates[0];
+        if (!target) return undefined;
+        const file = this.getFile(target);
+        if (!file) return undefined;
+        const base = path.basename(target).replace(/\.v(oxs)?$/i, "");
+        const id = `vox_mod_${base}`;
+        return {
+            id,
+            namespace: ModuleResolver.namespaceOf(id),
+            path: target,
+            file,
+            aliases: [],
             isFlat: false,
             backing: [],
         };

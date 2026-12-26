@@ -402,6 +402,11 @@ const KEYWORD_KINDS = new Set<TokenKind>([
     TokenKind.KwFriend,
     TokenKind.Using,
     TokenKind.KwReturn,
+    TokenKind.KwFrom,
+    TokenKind.KwDelete,
+    TokenKind.KwAsync,
+    TokenKind.KwAwait,
+    TokenKind.KwTuple,
 ]);
 
 function isKeyword(kind: TokenKind): boolean {
