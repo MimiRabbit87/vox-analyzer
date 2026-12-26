@@ -27,7 +27,9 @@ Vox **2.4.1** support: everything the language gained from 2.2.0 through 2.4.1.
 - Standard library fixtures are re-vendored from Vox 2.4.1 (36 files); the whole library parses
   and produces **zero** semantic diagnostics.
 - Tree-sitter grammar updated for the same syntax (`vox-grammar` b343510).
-- 188 tests.
+- The 2.2.0 intrinsic `isHasAttr` and the runtime generic types `Task`, `Reactive`, `Set` are
+  recognised as builtins.
+- 189 tests.
 
 ## 0.23.0 — 2026-12-12
 

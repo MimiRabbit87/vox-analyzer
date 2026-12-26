@@ -51,7 +51,7 @@ const PRIMITIVE_TYPE_NAMES = new Set([
 ]);
 
 /** Built-in generic containers: `List<T>`, `Dict<K, V>`, `tuple[A, B]`. */
-const BUILTIN_GENERIC_NAMES = new Set(["List", "Dict", "FinalList", "FinalDict", "tuple"]);
+const BUILTIN_GENERIC_NAMES = new Set(["List", "Dict", "FinalList", "FinalDict", "tuple", "Set", "Reactive", "Task", "Tuple"]);
 
 /** How many type arguments each built-in container takes. */
 const GENERIC_ARITY: Record<string, number> = {
@@ -177,6 +177,8 @@ export function semanticDiagnostics(
                 return;
             }
             if (BUILTIN_EXCEPTIONS.has(name)) return;
+            // 2.2.0 compile-time intrinsic: `isHasAttr(obj, "name")`.
+            if (name === "isHasAttr") return;
             const resolved = resolveName(ctx, name, node.start, node.parent);
             if (
                 !resolved &&

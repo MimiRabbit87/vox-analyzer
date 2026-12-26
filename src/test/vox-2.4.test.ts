@@ -340,3 +340,25 @@ test("requires magic methods to be public", { skip: !hasStdlib }, () => {
     );
     assert.ok(messages.includes("magic method '_init_' must be public"), messages.join("\n"));
 });
+
+test("accepts the 2.2 builtins isHasAttr, Task, Reactive and Set", { skip: !hasStdlib }, () => {
+    const messages = semanticMessages(
+        [
+            "using Code;",
+            "class User {",
+            "    @reactive private int hp = 100;",
+            "}",
+            "void probe() {",
+            "    User u;",
+            '    bool has = isHasAttr(u, "hp");',
+            "    Task<int> t;",
+            "    Reactive<int> r;",
+            "    Set<int> s;",
+            "}",
+        ].join("\n"),
+    );
+    assert.ok(
+        !messages.some((message) => message.includes("isHasAttr") || message.includes("unknown type")),
+        messages.join("\n"),
+    );
+});
