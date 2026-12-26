@@ -264,6 +264,23 @@ export class ProjectIndex {
         return info;
     }
 
+    /**
+     * Resolves a module alias a file uses without `using`. Since 2.4.1 the
+     * compiler shares namespace knowledge across a program, and stdlib modules
+     * such as `Code.window.animation` refer to their enclosing package as
+     * `window.*`. The analyzer resolves such an alias to the package that
+     * encloses the current file's module.
+     */
+    moduleAliasFallback(file: FileDeclarations, alias: string): ModuleInfo | undefined {
+        const moduleId = this.moduleIdFor(file.path);
+        if (!moduleId) return undefined;
+        const segments = moduleId.split(".");
+        const index = segments.lastIndexOf(alias);
+        if (index < 0 || index >= segments.length - 1) return undefined;
+        this.ensureStdlib();
+        return this.modulesById?.get(segments.slice(0, index + 1).join("."));
+    }
+
     resolveUsing(from: FileDeclarations, using: UsingDecl): ModuleInfo | undefined {
         const id = using.path.filter((segment) => segment !== "*").join(".");
         if (!id) return undefined;

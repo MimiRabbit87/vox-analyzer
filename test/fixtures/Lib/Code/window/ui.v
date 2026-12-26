@@ -1,14 +1,21 @@
 /-
 ## UI (module)
-A friendly toolbox of ready-made widgets for Vox windows: themes, buttons, inputs, checkboxes, dropdowns, labels, color pickers, message boxes, progress bars, sliders, switches and list boxes. Point them at a window and they draw themselves 😊
+A friendly toolbox of ready-made widgets for Vox windows: themes, buttons, inputs, checkboxes, dropdowns, labels, color pickers, message boxes, progress bars, sliders, switches, list boxes and virtual panels. Point them at a window and they draw themselves 😊
 
-Vox 窗口的小型控件工具箱：主题、按钮、输入框、复选框、下拉框、标签、颜色选择器、消息框、进度条、滑动条、开关和列表框。把它们放进窗口，它们就会自己画出来。
+Vox 窗口的小型控件工具箱：主题、按钮、输入框、复选框、下拉框、标签、颜色选择器、消息框、进度条、滑动条、开关、列表框和虚拟窗口（面板）。把它们放进窗口，它们就会自己画出来。
 -/
 
 using voxWindowFor;
+using Code;
 using Code.window.*;
+using Code.window.collision;
 
 bool ui_dragging = false;
+private int64 _panelCanvasHandle = 0;
+private int _panelBodyX = 0;
+private int _panelBodyY = 0;
+private int _panelRelX = 0;
+private int _panelRelY = 0;
 
 extern {
 	int64   vox_image_create_hsv_palette(int w, int h);
@@ -16,6 +23,7 @@ extern {
     void    vox_image_destroy_handle(int64 handle);
     void    vox_draw_image(int64 winHandle, int64 imgHandle, int x, int y, int w, int h);
 	string  vox_system_messagebox(int64 winHandle, int type, string title, string message, List<string> buttons);
+	string  vox_open_file_dialog(bool folder, List<string> extensions, string title);
 	bool    vox_pump_os_messages();
 }
 
@@ -134,6 +142,10 @@ A clickable button that shows text, an image or an SVG, and reacts to hover and 
 -/
 class Button {
 	public int x, y, w, h;
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
+	public void update(Window canvas) {}
 	public string text;
 	public bool enabled;
 	public Image bgImage;
@@ -247,7 +259,7 @@ class Button {
 	-/
 	public bool isHovered(Window canvas) {
 		if (!self.enabled) return false;
-		return isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, self.y, self.w, self.h);
+		return collision.isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, self.y, self.w, self.h);
 	}
 
 	/-
@@ -342,6 +354,9 @@ An editable text box for one line or many, with selection, undo and redo, passwo
 -/
 class Input {
 	public int x, y, w, h;  
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
 	public string text;  
 	public string placeholder;  
 	public bool isFocused;  
@@ -784,7 +799,7 @@ class Input {
 	public void update(Window canvas) {
 		int mx = mouseX(canvas);
 		int my = mouseY(canvas);
-		bool hovered = isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
+		bool hovered = collision.isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
 	
 		if (hovered) {  
 			setCursor(CURSOR_IBEAM);  
@@ -1208,6 +1223,9 @@ A small tick box with an optional label that toggles when clicked.
 -/
 class Checkbox {
 	public int x, y, size;
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
 	public string label;
 	public bool checked;
 	public UITheme theme;
@@ -1287,7 +1305,7 @@ class Checkbox {
 	public void update(Window canvas) {
 		int labelW = Draw.measureText(canvas, self.label, self.font);
 		int totalW = self.size + 10 + labelW;
-		bool hovered = isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, self.y, totalW, self.size);
+		bool hovered = collision.isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, self.y, totalW, self.size);
 
 		if (hovered) {
 			setCursor(CURSOR_HAND);
@@ -1332,6 +1350,9 @@ A dropdown that shows one option and opens a list when clicked.
 -/
 class Select {
 	public int x, y, w, h;
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
 	public List<string> options;
 	public int selectedIndex;
 	public bool isOpen;
@@ -1416,7 +1437,7 @@ class Select {
 	public void update(Window canvas) {
 		int mx = mouseX(canvas);
 		int my = mouseY(canvas);
-		bool mainHovered = isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
+		bool mainHovered = collision.isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
 
 		if (mainHovered) {
 			setCursor(CURSOR_HAND);
@@ -1427,7 +1448,7 @@ class Select {
 				self.isOpen = !self.isOpen;
 			} else if (self.isOpen) {
 				int menuH = self.options.size() * self.h;
-				if (isCollisionPointRect(mx, my, self.x, self.y + self.h, self.w, menuH)) {
+				if (collision.isCollisionPointRect(mx, my, self.x, self.y + self.h, self.w, menuH)) {
 					int clickedIdx = (my - (self.y + self.h)) / self.h;
 					if (clickedIdx >= 0 && clickedIdx < self.options.size()) {
 						self.selectedIndex = clickedIdx;
@@ -1466,7 +1487,7 @@ class Select {
 		if (self.isOpen) {
 			for (int i = 0; i < self.options.size(); i++) {
 				int itemY = self.y + self.h + (i * self.h);
-				bool isHover = isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, itemY, self.w, self.h);
+				bool isHover = collision.isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, itemY, self.w, self.h);
 				if (isHover) setCursor(CURSOR_HAND);
 
 				Color itemBg = isHover ? self.theme.hoverBg : self.theme.normalBg;
@@ -1486,6 +1507,10 @@ A line of text with alignment, font size and automatic ellipsis for long content
 -/
 class Label {
 	public int x, y, w, h;
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
+	public void update(Window canvas) {}
 	public string text;
 	public int fontSize;
 	public Color color;
@@ -1602,6 +1627,9 @@ A color picker with preset swatches and a hue and saturation area. It can sit in
 -/
 class ColorPicker {
 	public int x, y, w, h;
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
 	public bool onlyWindow; 
 	
 	public Color selectedColor;
@@ -1696,7 +1724,7 @@ class ColorPicker {
 	 - canvas (Window)：正在绘制的窗口。
 	-/
 	public void update(Window canvas) {
-		bool hovered = isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, self.y, self.w, self.h);
+		bool hovered = collision.isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, self.y, self.w, self.h);
 
 		if (self.onlyWindow) {
 			if (hovered) setCursor(CURSOR_HAND);
@@ -1753,7 +1781,7 @@ class ColorPicker {
 		int pw = self.w - self.padding * 2;
 		int ph = pw;
 
-		if (isCollisionPointRect(mx, my, px, py, pw, ph) && keyDown(MOUSE_LEFT) && !ui_dragging) {
+		if (collision.isCollisionPointRect(mx, my, px, py, pw, ph) && keyDown(MOUSE_LEFT) && !ui_dragging) {
 			ui_dragging = true; 
 			self.isDraggingPalette = true;
 		}
@@ -1863,7 +1891,7 @@ class ColorPicker {
 				for (int i = 0; i < self.presetColors.size(); i++) {
 					int cx = leftX + (i % self.cols) * (self.cellSize + self.padding);
 					int cy = leftY + (i / self.cols) * (self.cellSize + self.padding);
-					if (isCollisionPointRect(mx, my, cx, cy, self.cellSize, self.cellSize)) {
+					if (collision.isCollisionPointRect(mx, my, cx, cy, self.cellSize, self.cellSize)) {
 						self.selectedColor = self.presetColors[i];
 						self.rgbToHsv(self.selectedColor.r, self.selectedColor.g, self.selectedColor.b);
 						self.syncInputsFromColor();
@@ -1946,8 +1974,8 @@ class ColorPicker {
 			Draw.rect(pickerWin, vx - 2, vCursorY - 2, vw + 4, 5, window.RGB(0, 0, 0), false, 1);
 
 			if (keyDown(MOUSE_LEFT) && !ui_dragging && !self.inputHex.isFocused && !self.inputR.isFocused && !self.inputG.isFocused && !self.inputB.isFocused) {
-				if (isCollisionPointRect(mx, my, px, py, pw, ph)) { ui_dragging = true; self.isDraggingPalette = true; }
-				if (isCollisionPointRect(mx, my, vx, vy, vw, vh)) { ui_dragging = true; self.isDraggingValue = true; }
+				if (collision.isCollisionPointRect(mx, my, px, py, pw, ph)) { ui_dragging = true; self.isDraggingPalette = true; }
+				if (collision.isCollisionPointRect(mx, my, vx, vy, vw, vh)) { ui_dragging = true; self.isDraggingValue = true; }
 			}
 			
 			if (pressed(MOUSE_LEFT)) {
@@ -1979,8 +2007,8 @@ class ColorPicker {
 
 			int btnY = 320;
 			// ★ 按钮整体往左移
-			bool hoverOk = isCollisionPointRect(mx, my, 420, btnY, 100, 40);
-			bool hoverCancel = isCollisionPointRect(mx, my, 300, btnY, 100, 40);
+			bool hoverOk = collision.isCollisionPointRect(mx, my, 420, btnY, 100, 40);
+			bool hoverCancel = collision.isCollisionPointRect(mx, my, 300, btnY, 100, 40);
 			if (hoverOk || hoverCancel) setCursor(CURSOR_HAND);
 
 			if (keyDown(MOUSE_LEFT) && !ui_dragging) {
@@ -2157,7 +2185,7 @@ class MessageBox {
                 int btnW = boxW - 40;
                 int btnH = 36;
                 
-                bool hovered = isCollisionPointRect(mouseX(canvas), mouseY(canvas), btnX, btnY, btnW, btnH);
+                bool hovered = collision.isCollisionPointRect(mouseX(canvas), mouseY(canvas), btnX, btnY, btnW, btnH);
                 if (hovered) setCursor(CURSOR_HAND);
 
                 Color btnBg = hovered ? theme.activeBg : theme.normalBg;
@@ -2340,6 +2368,33 @@ class SystemMessageBox {
     }
 }
 
+/- 
+Native file or folder picker. Construct it with the picker mode and optional
+extension filters, then call open() to get the selected File.
+
+系统原生文件/文件夹选择器。构造时指定模式与扩展名过滤器，调用 open() 返回选中的 File。
+-/
+class FileDialog {
+    public bool isFolder;
+    public List<string> extensions;
+    public string title;
+
+    public self _init_(bool folder, List<string> exts, string dialogTitle="Open") {
+        self.isFolder = folder;
+        self.extensions = exts;
+        self.title = dialogTitle;
+    }
+
+    /-
+    Open the native dialog and return the selected File. Canceling returns File("").
+    打开原生选择框并返回 File；取消时返回 File("")。
+    -/
+    public File open() {
+        string path = vox_open_file_dialog(self.isFolder, self.extensions, self.title);
+        return new File(path);
+    }
+}
+
 // 8. 进度条 ProgressBar
 /-
 A horizontal or vertical bar that fills up to show progress from 0.0 to 1.0.
@@ -2348,6 +2403,10 @@ A horizontal or vertical bar that fills up to show progress from 0.0 to 1.0.
 -/
 class ProgressBar {
     public int x, y, w, h;
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
+	public void update(Window canvas) {}
     public float value;       // 进度值：0.0 ~ 1.0
     public bool showText;     // 是否显示百分比文字
     public bool vertical;     // ★ 是否为竖向
@@ -2476,6 +2535,9 @@ A draggable knob on a track that picks a number in a range, horizontal or vertic
 -/
 class Slider {
     public int x, y, w, h;
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
     public float minValue;
     public float maxValue;
     public float value;
@@ -2597,8 +2659,8 @@ class Slider {
             knobY = centerY;
         }
 
-        bool hoveredKnob = isCollisionPointRect(mx, my, knobX - self.knobRadius, knobY - self.knobRadius, self.knobRadius * 2, self.knobRadius * 2);
-        bool hoveredTrack = isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
+        bool hoveredKnob = collision.isCollisionPointRect(mx, my, knobX - self.knobRadius, knobY - self.knobRadius, self.knobRadius * 2, self.knobRadius * 2);
+        bool hoveredTrack = collision.isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
 
         if (hoveredTrack || hoveredKnob) {
             setCursor(CURSOR_HAND);
@@ -2675,7 +2737,7 @@ class Slider {
             // 竖向圆点
             int knobY = trackY + trackLen - fillH;
             Draw.circle(canvas, centerX, knobY, self.knobRadius + 1, self.theme.borderColor, true, 1);
-            Color knobColor = (self.isDragging || isCollisionPointRect(mouseX(canvas), mouseY(canvas), centerX - self.knobRadius, knobY - self.knobRadius, self.knobRadius*2, self.knobRadius*2)) 
+            Color knobColor = (self.isDragging || collision.isCollisionPointRect(mouseX(canvas), mouseY(canvas), centerX - self.knobRadius, knobY - self.knobRadius, self.knobRadius*2, self.knobRadius*2)) 
                               ? self.theme.activeBg : window.RGB(255, 255, 255);
             Draw.circle(canvas, centerX, knobY, self.knobRadius, knobColor, true, 1);
         } else {
@@ -2694,7 +2756,7 @@ class Slider {
             // 横向圆点
             int knobX = trackX + fillW;
             Draw.circle(canvas, knobX, centerY, self.knobRadius + 1, self.theme.borderColor, true, 1);
-            Color knobColor = (self.isDragging || isCollisionPointRect(mouseX(canvas), mouseY(canvas), knobX - self.knobRadius, centerY - self.knobRadius, self.knobRadius*2, self.knobRadius*2)) 
+            Color knobColor = (self.isDragging || collision.isCollisionPointRect(mouseX(canvas), mouseY(canvas), knobX - self.knobRadius, centerY - self.knobRadius, self.knobRadius*2, self.knobRadius*2)) 
                               ? self.theme.activeBg : window.RGB(255, 255, 255);
             Draw.circle(canvas, knobX, centerY, self.knobRadius, knobColor, true, 1);
         }
@@ -2709,6 +2771,9 @@ An on and off switch with a sliding knob and a smooth animation.
 -/
 class Switch {
     public int x, y, w, h;
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
     public bool checked;      // 当前状态（开/关）
     public UITheme theme;
     
@@ -2794,7 +2859,7 @@ class Switch {
     public void update(Window canvas) {
         int mx = mouseX(canvas);
         int my = mouseY(canvas);
-        bool hovered = isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
+        bool hovered = collision.isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
 
         if (hovered) {
             setCursor(CURSOR_HAND);
@@ -2925,6 +2990,9 @@ A scrollable list with single, Shift-range and Alt-toggle selection.
 -/
 class ListBox {
     public int x, y, w, h;
+	public void setPosition(int x, int y) { self.x = x; self.y = y; }
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
     public UITheme theme;
     public Font font;
     public List<ListItem> items;
@@ -3043,8 +3111,8 @@ class ListBox {
 
         int mx = mouseX(canvas);
         int my = mouseY(canvas);
-        bool hovered = isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
-        bool hitScrollbar = isCollisionPointRect(mx, my, self.x + self.w - 12, self.y, 12, self.h);
+        bool hovered = collision.isCollisionPointRect(mx, my, self.x, self.y, self.w, self.h);
+        bool hitScrollbar = collision.isCollisionPointRect(mx, my, self.x + self.w - 12, self.y, 12, self.h);
 
         // 滚轮处理
         if (hovered) {
@@ -3145,8 +3213,8 @@ class ListBox {
             if (itemY + self.itemHeight < self.y || itemY > self.y + self.h) continue;
 
             ListItem item = self.items[i];
-            bool isHovered = isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, itemY, self.w - 12, self.itemHeight) 
-                             && isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, self.y, self.w, self.h);
+            bool isHovered = collision.isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, itemY, self.w - 12, self.itemHeight) 
+                             && collision.isCollisionPointRect(mouseX(canvas), mouseY(canvas), self.x, self.y, self.w, self.h);
             
             if (item.selected) {
                 Draw.rect(canvas, self.x + 1, itemY, self.w - 2, self.itemHeight, self.theme.activeBg, true);
@@ -3193,4 +3261,947 @@ class ListBox {
             Draw.roundRect(canvas, sbX, (int)thumbY, 6, (int)thumbH, 3, thumbColor, true);
         }
     }
+}
+
+class Panel {
+	public int x, y, w, h;
+	public string title;
+	public bool visible;
+	public bool resizable;
+	public Color titleColor;
+	public Color bodyColor;
+	public Color borderColor;
+	public Color titleTextColor;
+	public Color closeColor;
+	public Image titleImage;
+	public SVG titleSvg;
+	public Image bodyImage;
+	public SVG bodySvg;
+	public Font titleFont;
+
+	private int titleHeight;
+	private int closeSize;
+	private int handleSize;
+	private List<any> _drawHooks;
+	private List<any> _updateHooks;
+	private List<int> _relX;
+	private List<int> _relY;
+	private int _count;
+	private int _mode;
+	private int _startMouseX;
+	private int _startMouseY;
+	private int _startX;
+	private int _startY;
+	private int _startW;
+	private int _startH;
+	private any _closeCallback;
+	private bool _hasCloseCallback;
+	private bool _closed;
+
+	public void _init_(int x=0, int y=0, int width=360, int height=260, string title="Panel") {
+		self.x = x;
+		self.y = y;
+		self.w = width;
+		self.h = height;
+		self.title = title;
+		self.visible = true;
+		self.resizable = true;
+		self.titleColor = RGB(0, 122, 204);
+		self.bodyColor = RGB(238, 238, 238);
+		self.borderColor = RGB(110, 110, 110);
+		self.titleTextColor = RGB(255, 255, 255);
+		self.closeColor = RGB(255, 255, 255);
+		self.titleImage = new Image();
+		self.titleSvg = new SVG();
+		self.bodyImage = new Image();
+		self.bodySvg = new SVG();
+		self.titleFont = new Font();
+		self.titleHeight = 30;
+		self.closeSize = 24;
+		self.handleSize = 10;
+		self._drawHooks = [];
+		self._updateHooks = [];
+		self._relX = [];
+		self._relY = [];
+		self._count = 0;
+		self._mode = 0;
+		self._hasCloseCallback = false;
+		self._closed = false;
+	}
+
+	private void _register(any drawFn, any updateFn) {
+		self._drawHooks.add(drawFn);
+		self._updateHooks.add(updateFn);
+		self._count++;
+	}
+
+	private int _localX(int value) {
+		return self.x + 4 + value;
+	}
+
+	private int _localY(int value) {
+		return self.y + self.titleHeight + 4 + value;
+	}
+
+	public void add(ref Button item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public void add(ref Input item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public void add(ref Checkbox item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public void add(ref Select item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public void add(ref Label item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public void add(ref ColorPicker item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public void add(ref ProgressBar item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public void add(ref Slider item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public void add(ref Switch item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public void add(ref ListBox item) {
+		self._relX.add(item.getX());
+		self._relY.add(item.getY());
+		self._register(
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.draw(w); },
+			() => ref { item.setPosition(_panelBodyX + _panelRelX, _panelBodyY + _panelRelY); Window w = new Window(_panelCanvasHandle, true); item.update(w); }
+		);
+	}
+
+	public int childCount() { return self._count; }
+
+	public void clear() {
+		self._drawHooks.clear();
+		self._updateHooks.clear();
+		self._relX.clear();
+		self._relY.clear();
+		self._count = 0;
+	}
+
+	public void setTitle(string title) { self.title = title; }
+	public void setTitleColor(Color color) { self.titleColor = color; }
+	public void setBodyColor(Color color) { self.bodyColor = color; }
+	public void setBorderColor(Color color) { self.borderColor = color; }
+	public void setTitleTextColor(Color color) { self.titleTextColor = color; }
+	public void setCloseColor(Color color) { self.closeColor = color; }
+	public void setTitleImage(Image img) { self.titleImage = img; }
+	public void setTitleSvg(SVG svgObj) { self.titleSvg = svgObj; }
+	public void setBodyImage(Image img) { self.bodyImage = img; }
+	public void setBodySvg(SVG svgObj) { self.bodySvg = svgObj; }
+	public void setTitleFont(Font font) { self.titleFont = font; }
+	public void setResizable(bool value) { self.resizable = value; }
+	public bool isResizable() { return self.resizable; }
+	public bool isVisible() { return self.visible; }
+	public void show() { self.visible = true; self._closed = false; }
+	public void hide() { self.visible = false; }
+
+	public void close() {
+		if (self._closed) return;
+		self._closed = true;
+		self.hide();
+		if (self._hasCloseCallback) {
+			any cb = self._closeCallback;
+			cb();
+		}
+	}
+
+	public void setPosition(int x, int y) {
+		self.x = x;
+		self.y = y;
+	}
+
+	public void setSize(int width, int height) {
+		self.w = width < 160 ? 160 : width;
+		self.h = height < 100 ? 100 : height;
+	}
+
+	public int getX() { return self.x; }
+	public int getY() { return self.y; }
+	public int getWidth() { return self.w; }
+	public int getHeight() { return self.h; }
+
+	public void onClose(any callback) {
+		self._closeCallback = callback;
+		self._hasCloseCallback = true;
+	}
+
+	private bool _inside(int px, int py, int rx, int ry, int rw, int rh) {
+		return px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
+	}
+
+	private int _cornerAt(int mx, int my) {
+		if (!self.resizable) return 0;
+		int hs = self.handleSize;
+		if (self._inside(mx, my, self.x, self.y, hs, hs)) return 2;
+		if (self._inside(mx, my, self.x + self.w - hs, self.y, hs, hs)) return 3;
+		if (self._inside(mx, my, self.x, self.y + self.h - hs, hs, hs)) return 4;
+		if (self._inside(mx, my, self.x + self.w - hs, self.y + self.h - hs, hs, hs)) return 5;
+		return 0;
+	}
+
+	private bool _closeHit(int mx, int my) {
+		return self._inside(mx, my, self.x + self.w - self.closeSize - 4,
+		                    self.y + 3, self.closeSize, self.closeSize);
+	}
+
+	private bool _titleHit(int mx, int my) {
+		return self._inside(mx, my, self.x, self.y, self.w - self.closeSize - 6,
+		                    self.titleHeight);
+	}
+
+	public void update(Window canvas) {
+		if (!self.visible) return;
+		_panelCanvasHandle = canvas.getHandle();
+		_panelBodyX = self.x + 4;
+		_panelBodyY = self.y + self.titleHeight + 4;
+		int mx = mouseX(canvas);
+		int my = mouseY(canvas);
+
+		if (self._mode == 0) {
+			int corner = self._cornerAt(mx, my);
+			if (corner == 2 || corner == 5) {
+				setCursor(CURSOR_SIZE_NWSE);
+			} else if (corner == 3 || corner == 4) {
+				setCursor(CURSOR_SIZE_NESW);
+			} else if (self._closeHit(mx, my)) {
+				setCursor(CURSOR_HAND);
+			} else if (self._titleHit(mx, my)) {
+				setCursor(CURSOR_SIZE_ALL);
+			}
+		}
+
+		if (keyDown(MOUSE_LEFT)) {
+			int corner = self._cornerAt(mx, my);
+			if (self._closeHit(mx, my)) {
+				self.close();
+				return;
+			}
+			if (corner != 0) {
+				self._mode = corner;
+				self._startMouseX = mx;
+				self._startMouseY = my;
+				self._startX = self.x;
+				self._startY = self.y;
+				self._startW = self.w;
+				self._startH = self.h;
+			} else if (self._titleHit(mx, my)) {
+				self._mode = 1;
+				self._startMouseX = mx;
+				self._startMouseY = my;
+				self._startX = self.x;
+				self._startY = self.y;
+			}
+		}
+
+		if (pressed(MOUSE_LEFT) && self._mode != 0) {
+			int dx = mx - self._startMouseX;
+			int dy = my - self._startMouseY;
+			if (self._mode == 1) {
+				self.setPosition(self._startX + dx, self._startY + dy);
+			} else {
+				int nx = self._startX;
+				int ny = self._startY;
+				int nw = self._startW;
+				int nh = self._startH;
+				if (self._mode == 2) { nx += dx; ny += dy; nw -= dx; nh -= dy; }
+				else if (self._mode == 3) { ny += dy; nw += dx; nh -= dy; }
+				else if (self._mode == 4) { nx += dx; nw -= dx; nh += dy; }
+				else if (self._mode == 5) { nw += dx; nh += dy; }
+
+				if (nw < 160) { if (self._mode == 2 || self._mode == 4) nx = self._startX + (self._startW - 160); nw = 160; }
+				if (nh < 100) { if (self._mode == 2 || self._mode == 3) ny = self._startY + (self._startH - 100); nh = 100; }
+				self.setPosition(nx, ny);
+				self.setSize(nw, nh);
+			}
+		} else {
+			self._mode = 0;
+		}
+
+		for (int i = 0; i < self._updateHooks.size(); i++) {
+			_panelRelX = self._relX[i];
+			_panelRelY = self._relY[i];
+			any hook = self._updateHooks[i];
+			hook();
+		}
+	}
+
+	public void draw(Window canvas) {
+		if (!self.visible) return;
+		_panelCanvasHandle = canvas.getHandle();
+		_panelBodyX = self.x + 4;
+		_panelBodyY = self.y + self.titleHeight + 4;
+
+		Draw.roundRect(canvas, self.x + 3, self.y + 3, self.w, self.h, 8,
+		               RGBA(0, 0, 0, 45), true);
+		Draw.roundRect(canvas, self.x, self.y, self.w, self.h, 8,
+		               self.bodyColor, true);
+
+		if (self.bodyImage.getHandle() != 0) {
+			Draw.image(canvas, self.bodyImage, self.x + 2, self.y + self.titleHeight,
+			           self.w - 4, self.h - self.titleHeight - 2);
+		} else if (self.bodySvg.getHandle() != 0) {
+			Draw.svg(canvas, self.bodySvg, self.x + 2, self.y + self.titleHeight,
+			         self.w - 4, self.h - self.titleHeight - 2);
+		}
+
+		for (int i = 0; i < self._drawHooks.size(); i++) {
+			_panelRelX = self._relX[i];
+			_panelRelY = self._relY[i];
+			any hook = self._drawHooks[i];
+			hook();
+		}
+
+		if (self.titleImage.getHandle() != 0) {
+			Draw.image(canvas, self.titleImage, self.x, self.y, self.w, self.titleHeight);
+		} else if (self.titleSvg.getHandle() != 0) {
+			Draw.svg(canvas, self.titleSvg, self.x, self.y, self.w, self.titleHeight);
+		} else {
+			Draw.rect(canvas, self.x, self.y, self.w, self.titleHeight, self.titleColor, true);
+		}
+
+		if (self.title.size() > 0) {
+			Draw.text(canvas, self.title, self.x + 12, self.y + 7,
+			          self.titleTextColor, self.titleFont);
+		}
+
+		int cx = self.x + self.w - self.closeSize / 2 - 4;
+		int cy = self.y + self.titleHeight / 2;
+		Draw.line(canvas, cx - 5, cy - 5, cx + 5, cy + 5, self.closeColor, 2);
+		Draw.line(canvas, cx + 5, cy - 5, cx - 5, cy + 5, self.closeColor, 2);
+
+		Draw.roundRect(canvas, self.x, self.y, self.w, self.h, 8,
+		               self.borderColor, false, 1);
+		if (self.resizable) {
+			Color grip = RGB(120, 120, 120);
+			int hs = self.handleSize;
+			Draw.line(canvas, self.x + 2, self.y + 2, self.x + hs - 2, self.y + 2, grip, 1);
+			Draw.line(canvas, self.x + 2, self.y + 2, self.x + 2, self.y + hs - 2, grip, 1);
+			Draw.line(canvas, self.x + self.w - hs + 2, self.y + 2, self.x + self.w - 2, self.y + 2, grip, 1);
+			Draw.line(canvas, self.x + self.w - 2, self.y + 2, self.x + self.w - 2, self.y + hs - 2, grip, 1);
+			Draw.line(canvas, self.x + 2, self.y + self.h - 2, self.x + hs - 2, self.y + self.h - 2, grip, 1);
+			Draw.line(canvas, self.x + 2, self.y + self.h - hs + 2, self.x + 2, self.y + self.h - 2, grip, 1);
+			Draw.line(canvas, self.x + self.w - hs + 2, self.y + self.h - 2, self.x + self.w - 2, self.y + self.h - 2, grip, 1);
+			Draw.line(canvas, self.x + self.w - 2, self.y + self.h - hs + 2, self.x + self.w - 2, self.y + self.h - 2, grip, 1);
+		}
+	}
+}
+
+// =========================================================================
+
+// =========================================================================
+// ============================== ContextMenu ===============================
+// =========================================================================
+
+/-
+One row in a ContextMenu. Groups use child ids to build arbitrarily deep
+nested menus without recursive object references.
+
+ContextMenu 的一行。分组通过 id 指向子项，支持任意层级嵌套。
+-/
+class ContextMenuItem {
+	public int id;
+	public int parentId;
+	public int depth;
+	public string label;
+	public bool isGroup;
+	public bool enabled;
+	public any action;
+
+	public self _init_(int itemId, int pid, int d, string text,
+	                   bool group, any callback) {
+		self.id = itemId;
+		self.parentId = pid;
+		self.depth = d;
+		self.label = text;
+		self.isGroup = group;
+		self.enabled = true;
+		self.action = callback;
+	}
+}
+
+/-
+A right-click context menu with animated open/close and nested submenus.
+
+API:
+  int g1 = menu.addGroup("Group1");
+  int g2 = menu.addGroupTo(g1, "Group2");
+  menu.addTo(g2, "test", bool() => { return true; });
+
+  menu.add("test", bool() => { return true; });
+
+  menu.openAtMouse(canvas);
+  menu.update(canvas);
+  menu.draw(canvas);
+
+  if (menu.hasSelection()) {
+      List<string> path = menu.takeSelected(); // ["Group1","Group2","test"]
+  }
+
+A leaf callback returns true to accept and close the menu, false to keep it
+open. Submenus open to the right by default; call setDirection(-1) for left.
+
+带淡入淡出动画、支持任意层级子菜单的右键菜单。
+-/
+class ContextMenu {
+	public int x, y, w, h;
+	public bool visible;
+	public UITheme theme;
+	public Font font;
+
+	private List<ContextMenuItem> _items;
+	private List<int> _openPath;
+	private List<int> _menuX;
+	private List<int> _menuY;
+	private List<string> _selected;
+	private bool _hasSelection;
+	private int _nextId;
+	private int _hoverId;
+	private int _rowHeight;
+	private int _padding;
+	private double _progress;
+	private bool _closing;
+	private bool _justOpened;
+	private int _direction;
+	private any _selectCallback;
+	private bool _hasSelectCallback;
+
+	public self _init_() {
+		self.x = 0;
+		self.y = 0;
+		self.w = 180;
+		self.h = 0;
+		self.visible = false;
+		self.theme = defaultUITheme;
+		self.font = new Font();
+		self._items = [];
+		self._openPath = [];
+		self._menuX = [];
+		self._menuY = [];
+		self._selected = [];
+		self._hasSelection = false;
+		self._nextId = 1;
+		self._hoverId = -1;
+		self._rowHeight = 28;
+		self._padding = 6;
+		self._progress = 0.0;
+		self._closing = false;
+		self._justOpened = false;
+		self._direction = 1;
+		self._hasSelectCallback = false;
+	}
+
+	public void setTheme(UITheme value) { self.theme = value; }
+	public void setFont(Font value) { self.font = value; }
+
+	public void setWidth(int value) {
+		self.w = value < 100 ? 100 : value;
+	}
+
+	public void setRowHeight(int value) {
+		self._rowHeight = value < 20 ? 20 : value;
+	}
+
+	/-
+	1 = submenus open to the right (default), -1 = open to the left.
+	-/
+	public void setDirection(int value) {
+		self._direction = value < 0 ? -1 : 1;
+		self._recomputePositions();
+	}
+
+	public int getDirection() { return self._direction; }
+	public bool isOpen() { return self.visible && !self._closing; }
+	public bool hasSelection() { return self._hasSelection; }
+	public List<string> getSelected() { return self._selected; }
+
+	public List<string> takeSelected() {
+		List<string> result = self._selected;
+		self._selected = [];
+		self._hasSelection = false;
+		return result;
+	}
+
+	public void clearSelection() {
+		self._selected = [];
+		self._hasSelection = false;
+	}
+
+	public void onSelect(any callback) {
+		self._selectCallback = callback;
+		self._hasSelectCallback = true;
+	}
+
+	public void add(string label, bool() action) {
+		self._addItem(-1, label, false, action);
+	}
+
+	public int addGroup(string label) {
+		return self._addItem(-1, label, true, null);
+	}
+
+	public void addTo(int parentId, string label, bool() action) {
+		self._addItem(parentId, label, false, action);
+	}
+
+	public int addGroupTo(int parentId, string label) {
+		return self._addItem(parentId, label, true, null);
+	}
+
+	public void addSeparator() {
+		int id = self._addItem(-1, "---", false, null);
+		int index = self._find(id);
+		if (index >= 0) self._items[index].enabled = false;
+	}
+
+	public int getItemCount() { return self._items.size(); }
+	public int getIdAt(int index) {
+		if (index < 0 || index >= self._items.size()) return -1;
+		return self._items[index].id;
+	}
+
+	private int _addItem(int parentId, string label, bool isGroup, any action) {
+		int depth = 0;
+		if (parentId >= 0) {
+			int pi = self._find(parentId);
+			if (pi < 0) {
+				raise ValueException("ContextMenu: parent item " + string(parentId) + " does not exist");
+			}
+			if (!self._items[pi].isGroup) {
+				raise ValueException("ContextMenu: item " + string(parentId) + " is not a group");
+			}
+			depth = self._items[pi].depth + 1;
+		}
+		ContextMenuItem item = new ContextMenuItem(
+			self._nextId, parentId, depth, label, isGroup, action);
+		self._nextId = self._nextId + 1;
+		self._items.add(item);
+		return item.id;
+	}
+
+	private int _find(int id) {
+		int i = 0;
+		while (i < self._items.size()) {
+			if (self._items[i].id == id) return i;
+			i = i + 1;
+		}
+		return -1;
+	}
+
+	private List<int> _childrenOf(int parentId) {
+		List<int> result = [];
+		foreach (ContextMenuItem item; item in self._items) {
+			if (item.parentId == parentId) result.add(item.id);
+		}
+		return result;
+	}
+
+	private int _rowOf(int id) {
+		int idx = self._find(id);
+		if (idx < 0) return 0;
+		int parentId = self._items[idx].parentId;
+		int row = 0;
+		foreach (ContextMenuItem item; item in self._items) {
+			if (item.parentId == parentId) {
+				if (item.id == id) return row;
+				row = row + 1;
+			}
+		}
+		return row;
+	}
+
+	private int _menuHeight(int level) {
+		int parentId = level == 0 ? -1 : self._openPath[level - 1];
+		return self._padding * 2 + self._childrenOf(parentId).size() * self._rowHeight;
+	}
+
+	private void _recomputePositions() {
+		self._menuX = [self.x];
+		self._menuY = [self.y];
+		self.h = self._menuHeight(0);
+		int level = 0;
+		while (level < self._openPath.size()) {
+			int groupId = self._openPath[level];
+			int row = self._rowOf(groupId);
+			int px = self._menuX[level];
+			int py = self._menuY[level];
+			int parentRowY = py + self._padding + row * self._rowHeight;
+			int nx = self._direction < 0 ? px - self.w - 2 : px + self.w + 2;
+			self._menuX.add(nx);
+			self._menuY.add(parentRowY);
+			level = level + 1;
+		}
+	}
+
+	private bool _insideMenu(int mx, int my, int level) {
+		int x = self._menuX[level];
+		int y = self._menuY[level];
+		int hh = self._menuHeight(level);
+		return mx >= x && mx <= x + self.w && my >= y && my <= y + hh;
+	}
+
+	private int _levelAt(int mx, int my) {
+		int found = -1;
+		int level = 0;
+		while (level < self._menuX.size()) {
+			if (self._insideMenu(mx, my, level)) found = level;
+			level = level + 1;
+		}
+		return found;
+	}
+
+	private int _itemAtLevel(int level, int my) {
+		if (level < 0) return -1;
+		int parentId = level == 0 ? -1 : self._openPath[level - 1];
+		List<int> kids = self._childrenOf(parentId);
+		int row = (my - self._menuY[level] - self._padding) / self._rowHeight;
+		if (row < 0 || row >= kids.size()) return -1;
+		return kids[row];
+	}
+
+	private List<string> _pathOf(int itemId) {
+		List<string> raw = [];
+		int cur = itemId;
+		while (cur != -1) {
+			int idx = self._find(cur);
+			if (idx < 0) break;
+			raw.add(self._items[idx].label);
+			cur = self._items[idx].parentId;
+		}
+		List<string> path = [];
+		int i = raw.size() - 1;
+		while (i >= 0) {
+			path.add(raw[i]);
+			i = i - 1;
+		}
+		return path;
+	}
+
+	private void _accept(int itemId) {
+		List<string> path = self._pathOf(itemId);
+		self._selected = path;
+		self._hasSelection = true;
+		if (self._hasSelectCallback) {
+			any cb = self._selectCallback;
+			cb(path);
+		}
+		self._closeAll();
+	}
+
+	public void openAt(int px, int py) {
+		self.x = px;
+		self.y = py;
+		self.visible = true;
+		self._closing = false;
+		self._progress = 0.0;
+		self._justOpened = true;
+		self._hoverId = -1;
+		self._openPath = [];
+		self._recomputePositions();
+	}
+
+	public void openAtMouse(Window canvas) {
+		self.openAt(mouseX(canvas), mouseY(canvas));
+	}
+
+	/-
+	Convenience for the usual right-click binding. Call once per frame.
+	右键绑定的便捷方法，每帧调用一次即可。
+	-/
+	public bool handleRightClick(Window canvas) {
+		if (keyDown(MOUSE_RIGHT)) {
+			if (self.visible) self.close();
+			else self.openAtMouse(canvas);
+			return true;
+		}
+		return false;
+	}
+
+	public void close() {
+		self._closing = true;
+	}
+
+	public void closeImmediate() {
+		self.visible = false;
+		self._closing = false;
+		self._progress = 0.0;
+		self._openPath = [];
+		self._hoverId = -1;
+	}
+
+	private void _closeAll() {
+		self._closing = true;
+	}
+
+	public void update(Window canvas) {
+		if (!self.visible && self._progress <= 0.0) return;
+
+		if (self._closing) {
+			self._progress = self._progress - 0.12;
+			if (self._progress <= 0.0) {
+				self._progress = 0.0;
+				self.visible = false;
+				self._closing = false;
+				self._openPath = [];
+			}
+			return;
+		}
+		if (self._progress < 1.0) {
+			self._progress = self._progress + 0.12;
+			if (self._progress > 1.0) self._progress = 1.0;
+		}
+
+		int mx = mouseX(canvas);
+		int my = mouseY(canvas);
+		int level = self._levelAt(mx, my);
+		int hoverId = self._itemAtLevel(level, my);
+		self._hoverId = hoverId;
+
+		bool right = keyDown(MOUSE_RIGHT);
+		if (self._justOpened) {
+			self._justOpened = false;
+			right = false;
+		}
+		if (right && level < 0) {
+			self.close();
+			return;
+		}
+
+		if (keyDown(MOUSE_LEFT)) {
+			if (level >= 0 && hoverId >= 0) {
+				int idx = self._find(hoverId);
+				if (idx < 0) return;
+				ContextMenuItem item = self._items[idx];
+				if (!item.enabled) return;
+
+				if (item.isGroup) {
+					// 截断到当前层级，再打开这个分组
+					int keep = level;
+					List<int> next = [];
+					int i = 0;
+					while (i < self._openPath.size() && i < keep) {
+						next.add(self._openPath[i]);
+						i = i + 1;
+					}
+					next.add(item.id);
+					self._openPath = next;
+					self._recomputePositions();
+				} else {
+					any cb = item.action;
+					bool accepted = bool(cb());
+					if (accepted) self._accept(item.id);
+				}
+			} else {
+				self.close();
+			}
+		}
+	}
+
+	private void _drawMenu(Window canvas, int level, int alpha, int offset) {
+		int x = self._menuX[level];
+		int y = self._menuY[level] - offset;
+		int hh = self._menuHeight(level);
+		int parentId = level == 0 ? -1 : self._openPath[level - 1];
+		List<int> kids = self._childrenOf(parentId);
+
+		Color bg = RGBA(self.theme.normalBg.r, self.theme.normalBg.g,
+		                self.theme.normalBg.b, alpha);
+		Color border = RGBA(self.theme.borderColor.r, self.theme.borderColor.g,
+		                    self.theme.borderColor.b, alpha);
+		Color shadow = RGBA(0, 0, 0, (int)(alpha * 0.25));
+
+		Draw.roundRect(canvas, x + 2, y + 2, self.w, hh, 6, shadow, true);
+		Draw.roundRect(canvas, x, y, self.w, hh, 6, bg, true);
+		Draw.roundRect(canvas, x, y, self.w, hh, 6, border, false);
+
+		int i = 0;
+		while (i < kids.size()) {
+			int idx = self._find(kids[i]);
+			if (idx < 0) break;
+			ContextMenuItem item = self._items[idx];
+			int rowY = y + self._padding + i * self._rowHeight;
+			bool hovered = !self._closing && item.enabled && self._hoverId == item.id;
+
+			if (hovered) {
+				Color hover = RGBA(self.theme.hoverBg.r, self.theme.hoverBg.g,
+				                   self.theme.hoverBg.b, alpha);
+				Draw.roundRect(canvas, x + 3, rowY, self.w - 6,
+				               self._rowHeight, 4, hover, true);
+			}
+
+			if (item.enabled) {
+				Color textColor = RGBA(self.theme.textColor.r, self.theme.textColor.g,
+				                       self.theme.textColor.b, alpha);
+				Draw.text(canvas, item.label, x + 12, rowY + 6, textColor, self.font);
+				if (item.isGroup) {
+					string arrow = self._direction < 0 ? "<" : ">";
+					Draw.text(canvas, arrow, x + self.w - 20, rowY + 6, textColor, self.font);
+				}
+			} else {
+				Color sep = RGBA(self.theme.borderColor.r, self.theme.borderColor.g,
+				                 self.theme.borderColor.b, alpha);
+				Draw.line(canvas, x + 8, rowY + self._rowHeight / 2,
+				          x + self.w - 8, rowY + self._rowHeight / 2, sep, 1);
+			}
+			i = i + 1;
+		}
+	}
+
+	public void draw(Window canvas) {
+		if (!self.visible && self._progress <= 0.0) return;
+		self._recomputePositions();
+
+		int alpha = (int)(self._progress * 255.0);
+		if (alpha < 0) alpha = 0;
+		if (alpha > 255) alpha = 255;
+		int offset = (int)((1.0 - self._progress) * 6.0);
+
+		int level = 0;
+		while (level < self._menuX.size()) {
+			self._drawMenu(canvas, level, alpha, offset);
+			level = level + 1;
+		}
+	}
+}
+
+
+class UIManager {
+	private List<void(Window)> _draws;
+	private List<void(Window)> _updates;
+	private List<void(int, int)> _positions;
+
+	public self _init_() {
+		self._draws = []; self._updates = []; self._positions = [];
+	}
+
+	public void add(ref Button item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref Select item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref Input item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref Checkbox item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref Label item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref ProgressBar item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref Slider item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref Switch item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref ListBox item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref Panel item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref ColorPicker item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+		self._positions.add(void(int x, int y) => ref { item.setPosition(x, y); });
+	}
+	public void add(ref ContextMenu item) {
+		self._draws.add(void(Window w) => ref { item.draw(w); });
+		self._updates.add(void(Window w) => ref { item.update(w); });
+	}
+
+	public void draw(Window canvas) { for (int i = 0; i < self._draws.size(); i++) self._draws[i](canvas); }
+	public void update(Window canvas) { for (int i = 0; i < self._updates.size(); i++) self._updates[i](canvas); }
+	public void setPosition(int index, int x, int y) {
+		if (index >= 0 && index < self._positions.size()) self._positions[index](x, y);
+	}
+	public int count() { return self._draws.size(); }
 }

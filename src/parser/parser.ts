@@ -291,6 +291,38 @@ class Parser {
         return { ...node, start, end } as unknown as T;
     }
 
+    /**
+     * Trial-parses `(paramTypes...)` to decide whether a `(` after a type is a
+     * function-type parameter list or an argument list. A cast operand or a
+     * `new` argument list starts with an expression (`self.x`, a call, ...) and
+     * fails the trial, so the parser backs off cleanly.
+     */
+    private functionTypeAhead(open: number): boolean {
+        const savePos = this.pos;
+        this.pos = open;
+        this.silentStack.push(true);
+        let ok = true;
+        this.advance(); // '('
+        while (ok && !this.at(TokenKind.RParen)) {
+            if (this.at(TokenKind.EndOfFile)) {
+                ok = false;
+                break;
+            }
+            while (this.atAny(TokenKind.KwRef, TokenKind.KwConst, TokenKind.Amp)) this.advance();
+            const type = this.parseType();
+            if (!type) {
+                ok = false;
+                break;
+            }
+            if (this.at(TokenKind.Identifier)) this.advance();
+            if (!this.match(TokenKind.Comma)) break;
+        }
+        if (ok && !this.at(TokenKind.RParen)) ok = false;
+        this.silentStack.pop();
+        this.pos = savePos;
+        return ok;
+    }
+
     private isTypeStart(token: Token = this.current): boolean {
         if (BUILTIN_TYPES.has(token.kind) || CONTAINER_TYPES.has(token.kind)) return true;
         if (token.kind === TokenKind.KwSelf) return true;
@@ -392,6 +424,11 @@ class Parser {
             isModify = true;
             this.advance();
         }
+        // 2.2.0: a top-level declaration may be `private` (module-private).
+        let access: "public" | "private" | "protected" | undefined;
+        while (this.atAny(TokenKind.KwPublic, TokenKind.KwPrivate, TokenKind.KwProtected)) {
+            access = this.advance().value as "public" | "private" | "protected";
+        }
         const templateParams = this.parseTemplatePrefix();
 
         // `abstract class Foo { ... }` — the modifiers on members are handled
@@ -421,6 +458,7 @@ class Parser {
                     isCanAppend: !isAppend,
                     isAbstract: isAbstractClass,
                     templateParams,
+                    access,
                 });
                 return cls;
             }
@@ -432,6 +470,7 @@ class Parser {
                 isCanAppend: false,
                 isAbstract: isAbstractClass,
                 templateParams,
+                access,
             });
         }
         if (this.at(TokenKind.KwInterface)) {
@@ -441,15 +480,16 @@ class Parser {
                 isCanAppend: false,
                 isAbstract: false,
                 templateParams,
+                access,
             });
         }
         if (this.at(TokenKind.KwEnum)) return this.parseEnum(attributes);
-        if (this.at(TokenKind.KwNamespace)) return this.parseNamespace();
+        if (this.at(TokenKind.KwNamespace)) return this.parseNamespace(access);
         if (this.at(TokenKind.KwExtern)) return this.parseExtern();
         if (this.at(TokenKind.KwSignal)) return this.parseSignal();
 
         if (this.startsDeclaration()) {
-            return this.parseDeclaration(true, attributes, isModify, templateParams);
+            return this.parseDeclaration(true, attributes, isModify, templateParams, access);
         }
         return this.parseStatement();
     }
@@ -485,7 +525,7 @@ class Parser {
         return this.mk<UsingDecl>(startPos, { kind: "using", path, pathTokens, importAll });
     }
 
-    private parseNamespace(): NamespaceDecl {
+    private parseNamespace(access?: "public" | "private" | "protected"): NamespaceDecl {
         const startPos = this.pos;
         this.advance(); // namespace
         const nameToken = this.current;
@@ -499,7 +539,7 @@ class Parser {
         if (this.advanceBalancedBlock(body)) {
             // parsed
         }
-        return this.mk<NamespaceDecl>(startPos, { kind: "namespace", name, nameToken, body });
+        return this.mk<NamespaceDecl>(startPos, { kind: "namespace", name, nameToken, body, access });
     }
 
     private advanceBalancedBlock(body: Statement[]): boolean {
@@ -769,6 +809,7 @@ class Parser {
         attributes: Attribute[],
         isModify: boolean,
         templateParams: string[],
+        access?: "public" | "private" | "protected",
     ): Declaration | undefined {
         const startPos = this.pos;
         const isConst = this.match(TokenKind.KwConst);
@@ -788,7 +829,7 @@ class Parser {
             return this.parseFunctionRest(startPos, type, name, nameToken, attributes, {
                 isModify,
                 templateParams,
-                access: undefined,
+                access,
                 isStatic: false,
                 isOverride: false,
                 isAbstract: false,
@@ -817,6 +858,7 @@ class Parser {
             doc,
             attributes,
             isGlobal: topLevel,
+            access,
         });
         return node;
     }
@@ -932,6 +974,17 @@ class Parser {
             isPrototype = true;
         } else if (this.at(TokenKind.LBrace)) {
             body = this.parseBlock();
+        } else if (this.at(TokenKind.KwReturn)) {
+            // 2.3.0 expression body: `public int add(int x) return x + 1;`
+            // It is stored as a one-statement block so every consumer keeps
+            // working unchanged.
+            const blockStart = this.pos;
+            const returnStart = this.pos;
+            this.advance(); // return
+            const expression = this.parseExpression();
+            this.match(TokenKind.Semicolon);
+            const statement = this.mk<ReturnStatement>(returnStart, { kind: "return", expression });
+            body = this.mk<Block>(blockStart, { kind: "block", statements: [statement] });
         } else {
             this.error("Expected '{' or ';' after function declaration");
         }
@@ -1028,16 +1081,16 @@ class Parser {
         return params;
     }
 
-    private parseType(): TypeRef | undefined {
+    private parseType(allowFunctionType = true): TypeRef | undefined {
         if (!this.enterNesting()) return undefined;
         try {
-            return this.parseTypeInner();
+            return this.parseTypeInner(allowFunctionType);
         } finally {
             this.depth--;
         }
     }
 
-    private parseTypeInner(): TypeRef | undefined {
+    private parseTypeInner(allowFunctionType: boolean): TypeRef | undefined {
         const startPos = this.pos;
         const first = this.current;
         let name = "";
@@ -1091,11 +1144,20 @@ class Parser {
             else this.eatGreater();
         }
 
-        // Function type: `T(A, B)` — only when a parameter name follows the `)`.
-        if (this.at(TokenKind.LParen)) {
+        // Function type: `T(A, B)`. In 2.2.0+ a function type is a legal type
+        // argument (`List<void(Window)>`), so the closing `)` may be followed by
+        // a generic delimiter instead of a declarator name. `(Foo)(x)` is a cast,
+        // not a function type, so the parenthesised part must also look like a
+        // parameter type list.
+        if (allowFunctionType && this.at(TokenKind.LParen)) {
             const close = this.matchingParen(this.pos);
             const after = close > 0 ? this.tokens[close + 1] : undefined;
-            if (close > 0 && after && (after.kind === TokenKind.Identifier || after.kind === TokenKind.Question)) {
+            if (
+                close > 0 &&
+                after &&
+                isFunctionTypeFollower(after.kind) &&
+                this.functionTypeAhead(this.pos)
+            ) {
                 this.advance();
                 while (!this.at(TokenKind.RParen) && !this.at(TokenKind.EndOfFile)) {
                     const paramType = this.parseType();
@@ -1156,6 +1218,7 @@ class Parser {
             isCanAppend: boolean;
             isAbstract: boolean;
             templateParams: string[];
+            access?: "public" | "private" | "protected";
         },
     ): ClassDecl {
         const startPos = this.pos;
@@ -1206,7 +1269,7 @@ class Parser {
             members,
             doc,
             attributes,
-            access: undefined,
+            access: options.access,
             isAbstract: options.isAbstract,
             isAppend: options.isAppend,
             isCanAppend: options.isCanAppend,
@@ -1274,6 +1337,7 @@ class Parser {
                 isCanAppend: false,
                 isAbstract: isAbstractClass,
                 templateParams,
+                access,
             });
         }
         if (this.at(TokenKind.KwInterface)) {
@@ -1283,6 +1347,7 @@ class Parser {
                 isCanAppend: false,
                 isAbstract: isAbstractClass,
                 templateParams,
+                access,
             });
         }
         if (this.at(TokenKind.KwEnum)) return this.parseEnum(attributes);
@@ -2451,7 +2516,8 @@ class Parser {
         }
         if (token.kind === TokenKind.KwNew) {
             this.advance();
-            const type = this.parseType();
+            // `new Foo(1, 2)`: the parenthesised part is the argument list.
+            const type = this.parseType(false);
             if (!type) {
                 this.error("Expected class name after 'new'");
                 return undefined;
@@ -2703,6 +2769,33 @@ function isDeclaration(node: AstNode): boolean {
 
 function tokenText(kind: TokenKind): string {
     return kind;
+}
+
+/**
+ * Tokens that may follow a function type's parameter list. Deliberately
+ * excludes `(`: `(Foo)(x)` is a cast, not the type `Foo(x)`.
+ */
+function isFunctionTypeFollower(kind: TokenKind): boolean {
+    switch (kind) {
+        case TokenKind.Identifier:
+        case TokenKind.Question:
+        case TokenKind.Greater:
+        case TokenKind.Shr:
+        case TokenKind.Comma:
+        case TokenKind.RParen:
+        case TokenKind.RBracket:
+        case TokenKind.Semicolon:
+        case TokenKind.Equal:
+        case TokenKind.ArrowRight:
+        case TokenKind.Colon:
+        case TokenKind.LBracket:
+        case TokenKind.KwReturn:
+        case TokenKind.KwConst:
+        case TokenKind.EndOfFile:
+            return true;
+        default:
+            return false;
+    }
 }
 
 function describe(token: Token): string {

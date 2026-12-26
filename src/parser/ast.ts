@@ -107,6 +107,8 @@ export interface VariableDecl extends NodeBase {
     attributes: Attribute[];
     /** `self.x = ...` style field without explicit type (rare). */
     isGlobal: boolean;
+    /** 2.2.0: top-level `private`/`public` declarations. */
+    access?: AccessModifier;
 }
 
 export interface FieldDecl extends Omit<VariableDecl, "kind"> {
@@ -193,6 +195,8 @@ export interface NamespaceDecl extends NodeBase {
     name: string;
     nameToken: Token;
     body: Statement[];
+    /** 2.2.0: `private namespace detail { }`. */
+    access?: AccessModifier;
 }
 
 export interface ExternBlock extends NodeBase {

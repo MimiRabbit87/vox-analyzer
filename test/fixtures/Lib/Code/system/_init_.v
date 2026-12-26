@@ -52,6 +52,12 @@ extern {
     int       vox_sys_get_page_size();
     int64     vox_sys_get_total_memory();
     int64     vox_sys_get_available_memory();
+    int       vox_sys_get_screen_width();
+    int       vox_sys_get_screen_height();
+    int       vox_sys_get_screen_work_width();
+    int       vox_sys_get_screen_work_height();
+    int       vox_sys_get_screen_count();
+    double    vox_sys_get_screen_scale();
     int64     vox_sys_get_uptime_ms();
     string    vox_sys_get_host_name();
     string    vox_sys_get_user_name();
@@ -76,9 +82,9 @@ extern {
     bool      vox_sys_remove_file(string path);
     bool      vox_sys_remove_dir(string path);
     bool      vox_sys_remove_all(string path);
-    bool      vox_sys_rename_path(string from, string to);
-    bool      vox_sys_copy_file(string from, string to, bool overwrite);
-    bool      vox_sys_copy_dir(string from, string to);
+    bool      vox_sys_rename_path(string src, string to);
+    bool      vox_sys_copy_file(string src, string to, bool overwrite);
+    bool      vox_sys_copy_dir(string src, string to);
     int64     vox_sys_file_size(string path);
     List<string> vox_sys_list_dir(string path);
     List<string> vox_sys_list_dir_recursive(string path);
@@ -669,6 +675,60 @@ int64 getUsedMemory() {
 }
 
 /-
+Returns the primary display width in pixels.
+
+返回主显示器宽度（像素）。
+-/
+int getScreenWidth() {
+    return vox_sys_get_screen_width();
+}
+
+/-
+Returns the primary display height in pixels.
+
+返回主显示器高度（像素）。
+-/
+int getScreenHeight() {
+    return vox_sys_get_screen_height();
+}
+
+/-
+Returns the usable desktop width (excluding the taskbar).
+
+返回可用桌面宽度（不含任务栏）。
+-/
+int getScreenWorkWidth() {
+    return vox_sys_get_screen_work_width();
+}
+
+/-
+Returns the usable desktop height (excluding the taskbar).
+
+返回可用桌面高度（不含任务栏）。
+-/
+int getScreenWorkHeight() {
+    return vox_sys_get_screen_work_height();
+}
+
+/-
+Returns the number of connected displays.
+
+返回已连接显示器数量。
+-/
+int getScreenCount() {
+    return vox_sys_get_screen_count();
+}
+
+/-
+Returns the primary display scale factor (1.0 = 96 DPI).
+
+返回主显示器缩放比例（1.0 = 96 DPI）。
+-/
+double getScreenScale() {
+    return vox_sys_get_screen_scale();
+}
+
+/-
 Returns how long the system has been running, in milliseconds.
 
 Returns:
@@ -1042,7 +1102,7 @@ bool removeAll(string path) {
 Renames or moves a file or directory.
 
 Args:
- - from (string): the current path
+ - src (string): the current path
  - to (string): the new path
 
 Returns:
@@ -1051,21 +1111,21 @@ Returns:
 重命名/移动文件或目录。
 
 参数：
- - from (string)：当前路径
+ - src (string)：当前路径
  - to (string)：新路径
 
 返回：
  - bool：成功时为 true
 -/
-bool renamePath(string from, string to) {
-    return vox_sys_rename_path(from, to);
+bool renamePath(string src, string to) {
+    return vox_sys_rename_path(src, to);
 }
 
 /-
 Copies a file; with `overwrite` false it fails when the destination exists.
 
 Args:
- - from (string): the source file
+ - src (string): the source file
  - to (string): the destination file
  - overwrite (bool): whether an existing destination may be replaced
 
@@ -1075,22 +1135,22 @@ Returns:
 复制文件（overwrite=false 时目标存在则失败）。
 
 参数：
- - from (string)：源文件
+ - src (string)：源文件
  - to (string)：目标文件
  - overwrite (bool)：是否允许覆盖已存在的目标
 
 返回：
  - bool：成功时为 true
 -/
-bool copyFile(string from, string to, bool overwrite=true) {
-    return vox_sys_copy_file(from, to, overwrite);
+bool copyFile(string src, string to, bool overwrite=true) {
+    return vox_sys_copy_file(src, to, overwrite);
 }
 
 /-
 Recursively copies a directory.
 
 Args:
- - from (string): the source directory
+ - src (string): the source directory
  - to (string): the destination directory
 
 Returns:
@@ -1099,14 +1159,14 @@ Returns:
 递归复制目录。
 
 参数：
- - from (string)：源目录
+ - src (string)：源目录
  - to (string)：目标目录
 
 返回：
  - bool：成功时为 true
 -/
-bool copyDir(string from, string to) {
-    return vox_sys_copy_dir(from, to);
+bool copyDir(string src, string to) {
+    return vox_sys_copy_dir(src, to);
 }
 
 /-

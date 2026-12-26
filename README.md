@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/MimiRabbit87/vox-analyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/MimiRabbit87/vox-analyzer/actions/workflows/ci.yml)
 
-A Language Server Protocol implementation for **Vox** (compiler 2.1.0), written in TypeScript.
+A Language Server Protocol implementation for **Vox** (compiler 2.4.1), written in TypeScript.
 
 The server speaks LSP over stdio and is designed to work with any editor that supports LSP
 (VS Code, Neovim, Helix, Zed, Emacs `lsp-mode`, ...).
@@ -44,7 +44,7 @@ The server speaks LSP over stdio and is designed to work with any editor that su
 | Organize imports (`source.organizeImports`) | ✅ |
 | Native Vox tree-sitter grammar (Zed) | ✅ |
 
-The parser accepts the **entire Vox 2.1.0 standard library** (32 files, ~500 KB of Vox)
+The parser accepts the **entire Vox 2.4.1 standard library** (36 files, ~720 KB of Vox)
 with zero errors, and is error tolerant: incomplete code never crashes or hangs the server.
 
 Semantic resolution follows the compiler (see `docs/stdlib-notes.md`): a module is a file,

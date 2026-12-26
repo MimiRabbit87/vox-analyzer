@@ -41,6 +41,11 @@ export function resolverFor(project: ProjectIndex, file: FileDeclarations): Reso
     return { project, file, imports: project.importsFor(file) };
 }
 
+/** Module alias from `using`, or the enclosing package (see `moduleAliasFallback`). */
+export function moduleAlias(ctx: ResolverContext, alias: string): ModuleInfo | undefined {
+    return ctx.imports.aliasModules.get(alias) ?? ctx.project.moduleAliasFallback(ctx.file, alias);
+}
+
 // ---------------------------------------------------------------------------
 // Highlighting / token lookup
 // ---------------------------------------------------------------------------
@@ -287,7 +292,7 @@ export function findClass(
 
     if (name.includes(".")) {
         const [alias, ...rest] = name.split(".");
-        const module = ctx.imports.aliasModules.get(alias);
+        const module = moduleAlias(ctx, alias);
         if (module?.file) {
             const target = rest.join(".");
             const direct = module.file.classes.get(target);
@@ -454,7 +459,7 @@ export function resolveName(
     if (imported) return imported as ResolvedSymbol;
 
     // 5. module aliases
-    const module = ctx.imports.aliasModules.get(name);
+    const module = moduleAlias(ctx, name);
     if (module) return { kind: "module", module };
 
     const enumInfo = findEnumInContext(ctx, name);
@@ -621,7 +626,7 @@ export function typeBeforeOffset(
     const tokens = chainBefore(ctx.file, endOffset);
     if (tokens.length === 0) return undefined;
     const chainName = tokens.map((t) => t.value).join(".");
-    const alias = ctx.imports.aliasModules.get(chainName);
+    const alias = moduleAlias(ctx, chainName);
     if (alias) return { module: alias };
     let current: TypeInfo | undefined;
     for (let i = 0; i < tokens.length; i++) {

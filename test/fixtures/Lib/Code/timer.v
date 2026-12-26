@@ -7,7 +7,10 @@ A small start / stop stopwatch, measured in floating-point milliseconds. ⏰
 带 start / stop 的小秒表，用浮点毫秒计时。
 -/
 
-using Code.time;
+using voxTimeFor;
+extern {
+    int64 vox_time_now();
+}
 
 /-
 A stopwatch with start / stop and a double-millisecond result.
@@ -37,7 +40,7 @@ class Timer {
     public void start() {
         self.isStart = true;
         self.isEnd = false;
-        self.startTime = time.now();
+        self.startTime = vox_time_now();
         self.endTime = 0.0;
     }
 
@@ -48,7 +51,7 @@ class Timer {
      - double：毫秒数
     -/
     public double get() {
-        if (!self.isEnd && self.isStart) { return time.now() - self.startTime; }
+        if (!self.isEnd && self.isStart) { return vox_time_now() - self.startTime; }
         if (self.isEnd) { return self.endTime - self.startTime; }
         return 0.0;
     }
@@ -60,6 +63,6 @@ class Timer {
     public void stop() {
         self.isStart = false;
         self.isEnd = true;
-        self.endTime = time.now();
+        self.endTime = vox_time_now();
     }
 }

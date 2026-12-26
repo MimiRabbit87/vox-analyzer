@@ -35,7 +35,7 @@ string separator() {
 
 // ===================== 内部辅助（避免和 Path 方法名冲突） =====================
 
-string _pathToUnix(string p) {
+private string _pathToUnix(string p) {
     string r = "";
     int i = 0;
     while (i < p.size()) {
@@ -50,7 +50,7 @@ string _pathToUnix(string p) {
     return r;
 }
 
-string _pathToPlatform(string p) {
+private string _pathToPlatform(string p) {
     string unix = _pathToUnix(p);
     string sep = separator();
     if (sep == "/") { return unix; }
@@ -69,7 +69,7 @@ string _pathToPlatform(string p) {
     return r;
 }
 
-bool _pathIsAbsolute(string p) {
+private bool _pathIsAbsolute(string p) {
     if (p.size() == 0) { return false; }
     if (p[0] == PATH_SLASH || p[0] == PATH_BACKSLASH) { return true; }
     if (p.size() >= 2) {
@@ -84,7 +84,7 @@ bool _pathIsAbsolute(string p) {
     return false;
 }
 
-string _pathNormalize(string p) {
+private string _pathNormalize(string p) {
     p = _pathToUnix(p);
     if (p.size() == 0) { return "."; }
 
@@ -136,7 +136,7 @@ string _pathNormalize(string p) {
     return r;
 }
 
-string _pathJoin(string a, string b) {
+private string _pathJoin(string a, string b) {
     if (b.size() == 0) { return _pathNormalize(a); }
     if (_pathIsAbsolute(b)) { return _pathNormalize(b); }
     if (a.size() == 0) { return _pathNormalize(b); }
@@ -145,7 +145,7 @@ string _pathJoin(string a, string b) {
 
 // ===================== 拆分 / 提取 =====================
 
-int _pathLastSlash(string p) {
+private int _pathLastSlash(string p) {
     int last = -1;
     int i = 0;
     while (i < p.size()) {
@@ -155,14 +155,14 @@ int _pathLastSlash(string p) {
     return last;
 }
 
-string _pathStripTrailing(string p) {
+private string _pathStripTrailing(string p) {
     while (p.size() > 0 && p[p.size() - 1] == PATH_SLASH) {
         p = p.substr(0, p.size() - 1);
     }
     return p;
 }
 
-string _pathBasename(string p) {
+private string _pathBasename(string p) {
     p = _pathToUnix(p);
     p = _pathStripTrailing(p);
     if (p.size() == 0) { return ""; }
@@ -171,7 +171,7 @@ string _pathBasename(string p) {
     return p.substr(last + 1);
 }
 
-string _pathDirname(string p) {
+private string _pathDirname(string p) {
     p = _pathToUnix(p);
     p = _pathStripTrailing(p);
     if (p.size() == 0) { return "."; }
@@ -181,7 +181,7 @@ string _pathDirname(string p) {
     return p.substr(0, last);
 }
 
-string _pathExtension(string p) {
+private string _pathExtension(string p) {
     string base = _pathBasename(p);
     if (base.size() == 0) { return ""; }
     int last = -1;
@@ -194,7 +194,7 @@ string _pathExtension(string p) {
     return base.substr(last);
 }
 
-string _pathStem(string p) {
+private string _pathStem(string p) {
     string base = _pathBasename(p);
     string ext = _pathExtension(p);
     if (ext.size() == 0) { return base; }

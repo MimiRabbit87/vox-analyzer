@@ -5,6 +5,7 @@ import {
     callCandidates,
     findClass,
     membersOfClass,
+    moduleAlias,
     resolveName,
     resolverFor,
     typeOfExpression,
@@ -126,7 +127,7 @@ export function semanticDiagnostics(
     const enumExists = (name: string): boolean => {
         if (name.includes(".")) {
             const [alias, ...rest] = name.split(".");
-            const module = ctx.imports.aliasModules.get(alias);
+            const module = moduleAlias(ctx, alias);
             return module?.file?.enums.has(rest.join(".")) ?? false;
         }
         if (ctx.file.enums.has(name)) return true;

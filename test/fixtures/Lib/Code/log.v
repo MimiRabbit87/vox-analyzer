@@ -103,14 +103,14 @@ const int TEXT = 0;
 const int JSON = 1;
 
 // ============ 内部状态 ============
-int    _level        = 2;
-string _file         = "";
-bool   _useTimestamp = true;
-bool   _useLevelName = true;
-int    _format       = 0;
-int64  _maxFileSize  = 0;
-int    _passCount    = 0;
-int    _failCount    = 0;
+private int    _level        = 2;
+private string _file         = "";
+private bool   _useTimestamp = true;
+private bool   _useLevelName = true;
+private int    _format       = 0;
+private int64  _maxFileSize  = 0;
+private int    _passCount    = 0;
+private int    _failCount    = 0;
 
 // ============ 配置 ============
 /-
@@ -208,7 +208,7 @@ void reset() {
 }
 
 // ============ 拼接 ============
-string _join(List<string> parts) {
+private string _join(List<string> parts) {
     string r = "";
     int i = 0;
     while (i < parts.size()) {
@@ -220,11 +220,11 @@ string _join(List<string> parts) {
 }
 
 // ============ JSON 转义 ============
-string _jsonEsc(string s) {
+private string _jsonEsc(string s) {
     string r = "";
     int i = 0;
-    while (i < s.size()) {
-        char c = s[i];
+    while (i < s.byteSize()) {
+        char c = (char)s.byteAt(i);
         if      (c == '"')  { r = r + "\\\""; }
         else if (c == '\\') { r = r + "\\\\"; }
         else if (c == '\n') { r = r + "\\n"; }
@@ -237,11 +237,11 @@ string _jsonEsc(string s) {
 }
 
 // ============ 时间戳安全化（用于文件名） ============
-string _safeStamp(string t) {
+private string _safeStamp(string t) {
     string r = "";
     int i = 0;
-    while (i < t.size()) {
-        char c = t[i];
+    while (i < t.byteSize()) {
+        char c = (char)t.byteAt(i);
         if (c == ':' || c == ' ' || c == '.' || c == '/' || c == '\\') {
             r = r + "_";
         } else {
@@ -253,7 +253,7 @@ string _safeStamp(string t) {
 }
 
 // ============ 日志轮转 ============
-void _rotateIfNeeded(string path) {
+private void _rotateIfNeeded(string path) {
     if (_maxFileSize <= 0) { return; }
     File f = new File(path);
     if (!f.isExists()) { return; }
@@ -265,7 +265,7 @@ void _rotateIfNeeded(string path) {
 }
 
 // ============ 行格式化 ============
-string _formatLine(string lvlName, string msg) {
+private string _formatLine(string lvlName, string msg) {
     if (_format == 1) {
         return "{\"time\":\"" + _jsonEsc(vox_now_string()) + "\""
              + ",\"level\":\"" + lvlName + "\""
@@ -278,7 +278,7 @@ string _formatLine(string lvlName, string msg) {
 }
 
 // ============ 输出核心 ============
-void _emit(int lvl, string lvlName, string msg) {
+private void _emit(int lvl, string lvlName, string msg) {
     string line = _formatLine(lvlName, msg);
 
     if (_file != "") {
@@ -293,7 +293,7 @@ void _emit(int lvl, string lvlName, string msg) {
     else                   { Debug.trace(line); }
 }
 
-void _write(int lvl, string lvlName, string msg) {
+private void _write(int lvl, string lvlName, string msg) {
     if (lvl < _level) { return; }
     _emit(lvl, lvlName, msg);
 }

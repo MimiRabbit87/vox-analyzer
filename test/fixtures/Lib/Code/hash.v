@@ -10,17 +10,15 @@ using Code;
 
 // ===================== 工具 =====================
 
-int _hashByteAt(string s, int i) {
-    int b = int(s[i]);
-    if (b < 0) { b = b + 256; }
-    return b;
+private int _hashByteAt(string s, int i) {
+    return s.byteAt(i);
 }
 
-uint32 _rotl32(uint32 x, int n) {
+private uint32 _rotl32(uint32 x, int n) {
     return (x << n) | (x >> (32 - n));
 }
 
-string _u32HexLE(uint32 v) {
+private string _u32HexLE(uint32 v) {
     string hex = "0123456789abcdef";
     string r = "";
     int i = 0;
@@ -35,9 +33,9 @@ string _u32HexLE(uint32 v) {
 
 // ===================== CRC32 =====================
 
-FinalList<uint32> _crc32Table = {};
+private FinalList<uint32> _crc32Table = {};
 
-void _ensureCrc32Table() {
+private void _ensureCrc32Table() {
     if (_crc32Table.size() > 0) { return; }
     int n = 0;
     while (n < 256) {
@@ -73,7 +71,7 @@ uint32 crc32(string s) {
     _ensureCrc32Table();
     uint32 c = 0xFFFFFFFF;
     int i = 0;
-    int n = s.size();
+    int n = s.byteSize();
     while (i < n) {
         int b = _hashByteAt(s, i);
         c = _crc32Table[(c ^ (uint32)b) & 0xFF] ^ (c >> 8);
@@ -154,7 +152,7 @@ string md5(string s) {
     // 1) 填充消息（小端编码）
     List<uint8> msg = {};
     int i = 0;
-    int n = s.size();
+    int n = s.byteSize();
     while (i < n) {
         msg.add((uint8)_hashByteAt(s, i));
         i = i + 1;
