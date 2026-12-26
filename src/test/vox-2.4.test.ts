@@ -7,6 +7,7 @@ import { analyzeFile } from "../index/declarations";
 import { ProjectIndex } from "../index/project";
 import { semanticDiagnostics } from "../analysis/checker";
 import { walkAst } from "../parser/ast";
+import { resolvePaths } from "../config";
 import { STDLIB, hasStdlib } from "./paths";
 
 function parseOnly(source: string) {
@@ -382,4 +383,23 @@ test("does not report a C++-header import as unused", () => {
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test("auto-detects a compiler checkout's stdlib under the workspace", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vox-lsp-checkout-"));
+    try {
+        const codeDir = path.join(dir, "third_party", "Lib", "Code");
+        fs.mkdirSync(codeDir, { recursive: true });
+        fs.writeFileSync(path.join(codeDir, "_init_.v"), "// stdlib\n");
+        const resolved = resolvePaths({ workspaceRoot: dir });
+        assert.equal(resolved.stdlibPath, codeDir);
+        assert.equal(resolved.compilerRoot, dir);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("never reports the mandatory `using Code;` as unused", { skip: !hasStdlib }, () => {
+    const messages = semanticMessages("using Code;\nvoid f() { }\n");
+    assert.ok(!messages.includes("unused import 'Code'"), messages.join("\n"));
 });

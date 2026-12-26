@@ -124,7 +124,7 @@ test("reports unused imports as warnings", { skip: !hasStdlib }, () => {
 using Code.math;
 int x = 1;
 `);
-    assert.deepEqual(messages, ["unused import 'Code'", "unused import 'Code.math'"]);
+    assert.deepEqual(messages, ["unused import 'Code.math'"]);
 });
 
 test("does not report imports that are used", { skip: !hasStdlib }, () => {

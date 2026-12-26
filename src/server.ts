@@ -49,7 +49,7 @@ import {
 } from "./analysis/semantic";
 import { typeDefinitionAt } from "./features/type-definition";
 
-const VERSION = "0.24.1";
+const VERSION = "0.24.2";
 
 function printHelp(): void {
     process.stdout.write(
@@ -154,6 +154,7 @@ function createProject(): void {
         stdlibPath: settings.stdlibPath,
         compilerRoot: settings.compilerRoot,
         compilerPath: settings.compilerPath,
+        workspaceRoot,
     });
     project = new ProjectIndex({
         stdlibPath: paths.stdlibPath,

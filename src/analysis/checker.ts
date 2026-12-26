@@ -303,6 +303,10 @@ export function semanticDiagnostics(
             const module = project.resolveUsing(file, using);
             // Unresolved imports are reported separately.
             if (!module) continue;
+            // Every top-level Vox program must write `using Code;` (the compiler
+            // enforces it) and the compiler never warns about imports, so the
+            // mandatory standard-library import is not reported as unused.
+            if (using.path.length === 1 && using.path[0] === "Code") continue;
             if (using.from) {
                 // `from X using *` imports every public symbol; a named import is
                 // used when any of the selected names is referenced.

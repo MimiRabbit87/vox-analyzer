@@ -3,6 +3,17 @@
 All notable changes to `vox-analyzer`. The LSP reports its own version through
 `vox-lsp --version` and `serverInfo`, so this file follows the same numbers.
 
+## 0.24.2 — 2026-12-26
+
+- Auto-detects the standard library of a Vox compiler checkout before falling back to an
+  installed compiler: `<workspace>/third_party/Lib/Code`, `<workspace>/Lib/Code`, or a stdlib
+  directory found by walking up from the workspace. Previously an older install on `PATH`
+  (`VoxCompiler_2.1.0`) won, so 2.4.1 stdlib files opened from the source checkout were not
+  recognised as vendor code and got spurious diagnostics.
+- `using Code;` is no longer reported as an unused import: the compiler requires it at the top
+  of every top-level program and never warns about imports.
+- 192 tests.
+
 ## 0.24.1 — 2026-12-26
 
 - LSP-only warning fix: C++-header imports such as `using voxPathFor;` are no longer reported as
