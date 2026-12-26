@@ -9,7 +9,7 @@ How the project is built, tested, released and published.
 | Node.js | 18+ (CI: 20 and 22) | everything |
 | npm | ships with Node | dependencies (`package-lock.json` is committed) |
 | Rust + `wasm32-wasip2` target | current stable | `zed-vox` only |
-| Vox compiler | 2.1.0 | optional: `vox.exe` ground-truth probes, `VOX_STDLIB` |
+| Vox compiler | 2.4.1 | optional: `vox.exe` ground-truth probes, `VOX_STDLIB` |
 
 The standard library is **vendored** in `test/fixtures/Lib/Code`, so a clean checkout runs the
 whole suite without a Vox install. Set `VOX_STDLIB` to use a local compiler instead. See
@@ -47,7 +47,7 @@ Inside this checkout:
 docs/                language notes, formatter rules, diagnostics, this file
 scripts/             build/release/grammar/test helpers
 src/                 the server (see README for the module map)
-test/fixtures/       vendored Vox 2.1.0 standard library (.v files only)
+test/fixtures/       vendored Vox 2.4.1 standard library (.v files only)
 vox-grammar/         clone of the grammar repository (git-ignored here)
 zed-vox/             clone of the extension repository (git-ignored here)
 ```

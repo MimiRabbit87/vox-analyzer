@@ -250,12 +250,12 @@ npm ci                               # installs from package-lock.json
 npm run build
 node dist/server.js --stdio          # editor launches this
 node dist/test/smoke.js              # end-to-end LSP check
-npm test                             # full suite (163 tests)
+npm test                             # full suite (188 tests)
 npm run verify                       # build + tests + grammar check
-node dist/tools/parse-stdlib.js "D:\VoxCompiler_2.1.0\Lib\Code"
+node dist/tools/parse-stdlib.js "I:\cpp_code\VoxLanguageCompiler\third_party\Lib\Code"
 ```
 
-The Vox standard library is vendored under `test/fixtures/Lib/Code` (32 `.v` files, MIT), so
+The Vox standard library is vendored under `test/fixtures/Lib/Code` (36 `.v` files, MIT), so
 the suite runs on any machine; point `VOX_STDLIB` at a real compiler install to test against it.
 CI runs the suite on Linux and Windows with Node 20 and 22 and builds the bundle —
 see [docs/engineering.md](docs/engineering.md) for the release and publishing flow.
@@ -265,8 +265,8 @@ Server settings are passed as LSP `initializationOptions` and can be changed at 
 
 ```jsonc
 {
-  "stdlibPath": "D:\\VoxCompiler_2.1.0\\Lib\\Code",  // optional: auto-detected
-  "compilerPath": "D:\\VoxCompiler_2.1.0\\vox.exe", // optional
+  "stdlibPath": "I:\\cpp_code\\VoxLanguageCompiler\\third_party\\Lib\\Code",  // optional: auto-detected
+  "compilerPath": "I:\\cpp_code\\VoxLanguageCompiler\\vox.exe", // optional
   "semanticDiagnostics": true,                       // unknown names/members/arity
   "diagnosticLanguage": "en",                        // "en" | "zh-CN"
   "inlayHints": true,                                // parameter-name hints

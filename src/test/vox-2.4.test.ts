@@ -252,3 +252,91 @@ test("comprehension variables resolve inside the comprehension", { skip: !hasStd
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+function semanticMessages(source: string): string[] {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vox-lsp-sem-"));
+    try {
+        const filePath = path.join(dir, "probe.v");
+        fs.writeFileSync(filePath, source);
+        const project = new ProjectIndex({ stdlibPath: STDLIB, workspaceRoot: dir });
+        const file = project.setFile(filePath, source);
+        return semanticDiagnostics(project, file).map((diagnostic) => diagnostic.message);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+test("reports read/write accessor misuse with the compiler's messages", { skip: !hasStdlib }, () => {
+    const readOnly = semanticMessages(
+        [
+            "using Code;",
+            "class A {",
+            "    public int hp : read;",
+            "    public void f() {",
+            "        string b : read;",
+            '        b = "x";',
+            "        self.hp = 2;",
+            "    }",
+            "}",
+        ].join("\n"),
+    );
+    assert.ok(readOnly.includes("variable 'b' is read-only: cannot assign to it"), readOnly.join("\n"));
+    assert.ok(readOnly.includes("variable 'hp' is read-only: cannot assign to it"), readOnly.join("\n"));
+    const writeOnly = semanticMessages(
+        [
+            "using Code;",
+            "class A {",
+            "    public int hp : write;",
+            "    public void f() {",
+            "        string c : write;",
+            "        string x = c;",
+            "        int y = self.hp;",
+            "    }",
+            "}",
+        ].join("\n"),
+    );
+    assert.ok(writeOnly.includes("variable 'c' is write-only: cannot read it"), writeOnly.join("\n"));
+    assert.ok(writeOnly.includes("variable 'hp' is write-only: cannot read it"), writeOnly.join("\n"));
+});
+
+test("reports friend permission violations in Append methods", { skip: !hasStdlib }, () => {
+    const messages = semanticMessages(
+        [
+            "using Code;",
+            "CanAppend class Player {",
+            "    friend hp : read;",
+            "    private int hp = 100;",
+            "}",
+            "Append class Player {",
+            "    void damage() { other.hp = 0; }",
+            "}",
+        ].join("\n"),
+    );
+    assert.ok(
+        messages.includes(
+            "friend 'hp' is read-only: cannot assign to 'hp' inside Append method 'damage'",
+        ),
+        messages.join("\n"),
+    );
+});
+
+test("reports await outside an async function", { skip: !hasStdlib }, () => {
+    const messages = semanticMessages(
+        [
+            "using Code;",
+            "async void run() { await work(); }",
+            "void plain() { await work(); }",
+        ].join("\n"),
+    );
+    assert.ok(
+        messages.some((message) => message.startsWith("'await' can only be used inside an 'async' function.")),
+        messages.join("\n"),
+    );
+});
+
+test("requires magic methods to be public", { skip: !hasStdlib }, () => {
+    const messages = semanticMessages(
+        ["using Code;", "class C {", "    private void _init_() { }", "}"].join("\n"),
+    );
+    assert.ok(messages.includes("magic method '_init_' must be public"), messages.join("\n"));
+});

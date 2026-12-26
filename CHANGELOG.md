@@ -3,6 +3,32 @@
 All notable changes to `vox-analyzer`. The LSP reports its own version through
 `vox-lsp --version` and `serverInfo`, so this file follows the same numbers.
 
+## 0.24.0 — 2026-12-26
+
+Vox **2.4.1** support: everything the language gained from 2.2.0 through 2.4.1.
+
+- Lexer/parser: `from`, `delete`, `async`, `await`, `tuple` are keywords. Parsed syntax now
+  includes top-level `private` declarations and `private namespace` (2.2.0), function types as
+  generic arguments (`List<void(Window)>`), expression-bodied functions (`int f(int x) return
+  x + 1;`, 2.3.0), generic `new Box<int>()` / `new Box<>()`, `async` functions, `await`, `delete`,
+  `from <module> using a, b;` imports (parentheses, `*`, `/` separators, relative paths),
+  `read`/`write` accessors with custom bodies (2.4.0), `friend hp : read;` / `friend * : write;`
+  permissions (2.4.0) and list comprehensions including the 2.4.0 typed assignment clauses.
+- Module resolution: relative `from` imports (`.`, `..`, `..GameNode`, `../sub`) follow the
+  compiler's lookup order; named `from` imports expose only the selected public symbols; a module
+  alias without `using` (as `Code.window.animation` uses `window.*`) resolves to the enclosing
+  package; unresolved `from` imports report the compiler's `Cannot import module '…'` message.
+- New diagnostics, with the compiler's wording:
+  `variable 'x' is read-only: cannot assign to it`,
+  `variable 'x' is write-only: cannot read it`,
+  `friend 'hp' is read-only: cannot assign to 'hp' inside Append method 'damage'`,
+  `magic method '_init_' must be public`,
+  `'await' can only be used inside an 'async' function.`
+- Standard library fixtures are re-vendored from Vox 2.4.1 (36 files); the whole library parses
+  and produces **zero** semantic diagnostics.
+- Tree-sitter grammar updated for the same syntax (`vox-grammar` b343510).
+- 188 tests.
+
 ## 0.23.0 — 2026-12-12
 
 Robustness audit release: no new features, but the server can no longer be made to crash, hang

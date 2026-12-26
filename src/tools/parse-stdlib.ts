@@ -4,7 +4,7 @@ import { LineIndex } from "../lexer/line-index";
 import { lex } from "../lexer/lexer";
 import { parse } from "../parser/parser";
 
-const ROOT = process.argv[2] ?? "D:\\VoxCompiler_2.1.0\\Lib\\Code";
+const ROOT = process.argv[2] ?? process.env.VOX_STDLIB ?? "test\\fixtures\\Lib\\Code";
 const SHOW = Number(process.argv[3] ?? 4);
 
 function collect(dir: string, out: string[] = []): string[] {

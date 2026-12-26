@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { ProjectIndex } from "../index/project";
 import { semanticDiagnostics } from "../analysis/checker";
 
-const ROOT = process.argv[2] ?? "D:\\VoxCompiler_2.1.0\\Lib\\Code";
+const ROOT = process.argv[2] ?? process.env.VOX_STDLIB ?? "test\\fixtures\\Lib\\Code";
 
 function collect(dir: string, out: string[] = []): string[] {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

@@ -21,6 +21,7 @@ import { inheritanceDiagnostics } from "./inheritance-checks";
 import { memberDiagnostics } from "./member-checks";
 import { unusedDiagnostics } from "./unused-checks";
 import { switchDiagnostics } from "./switch-checks";
+import { modernDiagnostics } from "./modern-checks";
 
 export interface CheckOptions {
     maxDiagnostics?: number;
@@ -357,6 +358,8 @@ export function semanticDiagnostics(
     diagnostics.push(...unusedDiagnostics(project, file));
     // --- switch case labels ---------------------------------------------------
     diagnostics.push(...switchDiagnostics(project, file));
+    // --- Vox 2.2.0–2.4.1 rules (async, accessors, friend, magic methods) ------
+    diagnostics.push(...modernDiagnostics(project, file));
 
     return diagnostics;
 }
