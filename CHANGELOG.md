@@ -3,6 +3,13 @@
 All notable changes to `vox-analyzer`. The LSP reports its own version through
 `vox-lsp --version` and `serverInfo`, so this file follows the same numbers.
 
+## 0.24.1 — 2026-12-26
+
+- LSP-only warning fix: C++-header imports such as `using voxPathFor;` are no longer reported as
+  unused imports. The Vox compiler has no unused-import warning; this check is our own, and a
+  header import pulls in a generated C++ header rather than any Vox symbols.
+- 190 tests.
+
 ## 0.24.0 — 2026-12-26
 
 Vox **2.4.1** support: everything the language gained from 2.2.0 through 2.4.1.
