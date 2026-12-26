@@ -362,3 +362,24 @@ test("accepts the 2.2 builtins isHasAttr, Task, Reactive and Set", { skip: !hasS
         messages.join("\n"),
     );
 });
+
+test("does not report a C++-header import as unused", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vox-lsp-cpp-import-"));
+    try {
+        fs.mkdirSync(path.join(dir, "pathlib"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "pathlib", "voxPathFor.h"), "");
+        const source = "using voxPathFor;\n\nstring f() { return \"x\"; }\n";
+        const filePath = path.join(dir, "pathlib", "_init_.v");
+        fs.writeFileSync(filePath, source);
+        const project = new ProjectIndex({ workspaceRoot: dir });
+        const file = project.setFile(filePath, source);
+        assert.deepEqual(
+            project.importsFor(file).errors.map((error) => error.message),
+            [],
+        );
+        const messages = semanticDiagnostics(project, file).map((diagnostic) => diagnostic.message);
+        assert.ok(!messages.includes("unused import 'voxPathFor'"), messages.join("\n"));
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

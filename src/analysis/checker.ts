@@ -331,6 +331,10 @@ export function semanticDiagnostics(
                 if (provided.length === 0) continue;
                 if (provided.some((name) => used.names.has(name))) continue;
             } else {
+                // `using voxPathFor;` pulls in a C++ header for code generation,
+                // not Vox symbols — it is never "unused". The compiler does not
+                // warn about unused imports at all; this check is LSP-only.
+                if (!module.file) continue;
                 const alias = using.alias ?? using.path[using.path.length - 1];
                 if (!alias) continue;
                 if (used.names.has(alias) || used.qualifiers.has(alias)) continue;
