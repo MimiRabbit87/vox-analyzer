@@ -36,9 +36,9 @@
     "vscode-uri": "^3.0.8"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "typescript": "^5.7.2",
-    "web-tree-sitter": "^0.27.2"
+    "web-tree-sitter": "^0.27.3"
   }
 }
