@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
 import { ProjectIndex } from "../index/project";
-import { semanticTokens, TOKEN_TYPES } from "../analysis/semantic";
+import { semanticTokens, TOKEN_MODIFIERS, TOKEN_TYPES } from "../analysis/semantic";
 
 import { STDLIB, hasStdlib } from "./paths";
 
@@ -19,8 +19,10 @@ class Player {
 string name = "vox";
 `;
 
-function decode(data: number[]): { line: number; character: number; length: number; type: string }[] {
-    const result: { line: number; character: number; length: number; type: string }[] = [];
+function decode(
+    data: number[],
+): { line: number; character: number; length: number; type: string; modifiers: number }[] {
+    const result: { line: number; character: number; length: number; type: string; modifiers: number }[] = [];
     let line = 0;
     let character = 0;
     for (let i = 0; i < data.length; i += 5) {
@@ -31,6 +33,7 @@ function decode(data: number[]): { line: number; character: number; length: numb
             character,
             length: data[i + 2],
             type: TOKEN_TYPES[data[i + 3]] ?? "?",
+            modifiers: data[i + 4],
         });
     }
     return result;
@@ -69,6 +72,70 @@ test("token positions match the source text", { skip: !hasStdlib }, () => {
     assert.equal(
         lines[stringToken!.line].slice(stringToken!.character, stringToken!.character + stringToken!.length),
         '"vox"',
+    );
+});
+
+test("colors members of a generic class instance", { skip: !hasStdlib }, () => {
+    const source = `using Code;
+template <typename T, typename Compare>
+class Heap {
+    private List<T> _inner;
+    private Compare _compare;
+    self _init_(Compare compare) { self._compare = compare; }
+    Heap<T, Compare> from_list(Compare compare, List<T> l) {
+        Heap<T, Compare> heap = Heap<T, Compare>(compare);
+        heap._inner = l;
+        return heap;
+    }
+}
+`;
+    const project = new ProjectIndex({ stdlibPath: STDLIB });
+    const filePath = path.join(process.cwd(), "tmp", "semantic-tokens-generic.v");
+    const file = project.setFile(filePath, source);
+    const tokens = decode(semanticTokens(project, file));
+    const lines = source.split("\n");
+    const line = lines.findIndex((text) => text.includes("heap._inner = l;"));
+    assert.ok(line >= 0);
+    const character = lines[line].indexOf("_inner");
+    assert.ok(
+        tokens.some(
+            (token) =>
+                token.line === line &&
+                token.character === character &&
+                token.length === "_inner".length &&
+                token.type === "property",
+        ),
+        JSON.stringify(tokens.filter((token) => token.line === line)),
+    );
+});
+
+test("colors built-in List methods", { skip: !hasStdlib }, () => {
+    const source = `using Code;
+template <typename T, typename Compare>
+class Heap {
+    private List<T> _inner;
+    public void f() {
+        self._inner.add(1);
+    }
+}
+`;
+    const project = new ProjectIndex({ stdlibPath: STDLIB });
+    const filePath = path.join(process.cwd(), "tmp", "semantic-tokens-builtin.v");
+    const file = project.setFile(filePath, source);
+    const tokens = decode(semanticTokens(project, file));
+    const lines = source.split("\n");
+    const line = lines.findIndex((text) => text.includes("self._inner.add(1);"));
+    assert.ok(line >= 0);
+    const character = lines[line].indexOf("add");
+    assert.ok(
+        tokens.some(
+            (token) =>
+                token.line === line &&
+                token.character === character &&
+                token.length === "add".length &&
+                token.type === "method",
+        ),
+        JSON.stringify(tokens.filter((token) => token.line === line)),
     );
 });
 
@@ -132,6 +199,40 @@ test("multi-line strings are split per line", { skip: !hasStdlib }, () => {
     assert.ok(strings.length >= 2, `expected one token per line, got ${strings.length}`);
 });
 
+test("marks /// and /--/ documentation comments with the documentation modifier", { skip: !hasStdlib }, () => {
+    const source = [
+        "using Code;",
+        "/// line docs",
+        "/--/",
+        "// ordinary line comment",
+        "//// ordinary four-slash comment",
+        "/* ordinary block comment */",
+        "/- block docs -/",
+        "void f() {}",
+        "",
+    ].join("\n");
+    const project = new ProjectIndex({ stdlibPath: STDLIB });
+    const file = project.setFile(
+        path.join(process.cwd(), "tmp", "semantic-tokens-documentation.v"),
+        source,
+    );
+    const tokens = decode(semanticTokens(project, file));
+    const lines = source.split("\n");
+    const documentationBit = 1 << TOKEN_MODIFIERS.indexOf("documentation");
+    const modifierAt = (line: number): number => {
+        const token = tokens.find((item) => item.line === line && item.type === "comment");
+        assert.ok(token, `missing comment token on line ${line + 1}: ${lines[line]}`);
+        return token!.modifiers;
+    };
+
+    assert.notEqual(modifierAt(1) & documentationBit, 0);
+    assert.notEqual(modifierAt(2) & documentationBit, 0);
+    assert.equal(modifierAt(3) & documentationBit, 0);
+    assert.equal(modifierAt(4) & documentationBit, 0);
+    assert.equal(modifierAt(5) & documentationBit, 0);
+    assert.notEqual(modifierAt(6) & documentationBit, 0);
+});
+
 test("classifies modifiers, operators and attributes", { skip: !hasStdlib }, () => {
     const source = [
         "using Code;",
@@ -159,6 +260,127 @@ test("classifies modifiers, operators and attributes", { skip: !hasStdlib }, () 
 
     const operators = tokens.filter((token) => token.type === "operator").map(text);
     assert.deepEqual(operators, ["=", "+", "=", "-"]);
+});
+
+test("colors Vox fences and bracketed links inside doc comments", { skip: !hasStdlib }, () => {
+    const source = [
+        "using Code;",
+        "",
+        "/-",
+        "Example:",
+        "```vox",
+        "using Code;",
+        "using Code.heap.*;",
+        "",
+        "class Example {",
+        "    // ordinary note inside the example",
+        "    public bool _call_(int a, int b) {",
+        "        return a < b;",
+        "    }",
+        "    int value = 42;",
+        "    void demo() { Debug.log(value); }",
+        "}",
+        "```",
+        "See [`helper`] and [`Example`].",
+        "-/",
+        "void helper() {}",
+        "",
+        "class Example {}",
+        "",
+        "/- Calls [`push`] on the container. -/",
+        "class Container {",
+        "    void push(int value) {}",
+        "}",
+        "",
+    ].join("\n");
+    const project = new ProjectIndex({ stdlibPath: STDLIB });
+    const file = project.setFile(path.join(process.cwd(), "tmp", "semantic-tokens-docs.v"), source);
+    const data = semanticTokens(project, file);
+    assertTokensInsideLines(source, data);
+
+    const tokens = decode(data);
+    const lines = source.split("\n");
+    const textOf = (token: { line: number; character: number; length: number }): string =>
+        lines[token.line].slice(token.character, token.character + token.length);
+    const lineOf = (needle: string): number => lines.findIndex((line) => line.includes(needle));
+
+    const codeLine = lineOf("int value = 42;");
+    const code = tokens.filter((token) => token.line === codeLine);
+    assert.ok(code.some((token) => token.type === "type" && textOf(token) === "int"));
+    assert.ok(code.some((token) => token.type === "property" && textOf(token) === "value"));
+    assert.ok(code.some((token) => token.type === "number" && textOf(token) === "42"));
+    assert.ok(code.some((token) => token.type === "operator" && textOf(token) === "="));
+
+    const docCall = tokens.find((token) => textOf(token) === "_call_");
+    assert.ok(docCall);
+    assert.equal(docCall!.type, "method");
+    const docParameter = tokens.find(
+        (token) => textOf(token) === "a" && token.line === lineOf("public bool _call_"),
+    );
+    assert.ok(docParameter);
+    assert.equal(docParameter!.type, "parameter");
+    const docPublic = tokens.find(
+        (token) => textOf(token) === "public" && token.line === lineOf("public bool _call_"),
+    );
+    assert.ok(docPublic);
+    assert.equal(docPublic!.type, "keyword");
+    const docDebug = tokens.find((token) => textOf(token) === "Debug");
+    assert.ok(docDebug);
+    assert.equal(docDebug!.type, "class");
+    const docImportPath = tokens.find(
+        (token) => textOf(token) === "heap" && token.line === lineOf("using Code.heap.*;"),
+    );
+    assert.ok(docImportPath);
+    assert.equal(docImportPath!.type, "namespace");
+
+    const docBrace = tokens.find(
+        (token) => textOf(token) === "{" && token.line === lineOf("public bool _call_"),
+    );
+    assert.ok(docBrace);
+    assert.equal(docBrace!.type, "variable");
+    const docParen = tokens.find(
+        (token) => textOf(token) === "(" && token.line === lineOf("public bool _call_"),
+    );
+    assert.ok(docParen);
+    assert.equal(docParen!.type, "variable");
+    const docSemicolon = tokens.find(
+        (token) => textOf(token) === ";" && token.line === lineOf("return a < b;"),
+    );
+    assert.ok(docSemicolon);
+    assert.equal(docSemicolon!.type, "variable");
+    const docDot = tokens.find(
+        (token) => textOf(token) === "." && token.line === lineOf("void demo() { Debug.log(value); }"),
+    );
+    assert.ok(docDot);
+    assert.equal(docDot!.type, "variable");
+
+    const documentationBit = 1 << TOKEN_MODIFIERS.indexOf("documentation");
+    const docCodeComment = tokens.find(
+        (token) =>
+            token.line === lineOf("// ordinary note inside the example") &&
+            token.type === "comment" &&
+            textOf(token).startsWith("//"),
+    );
+    assert.ok(docCodeComment);
+    assert.equal(docCodeComment!.modifiers & documentationBit, 0);
+
+    const openingFence = lineOf("```vox");
+    const closingFence = lines.findIndex((line, index) => index > openingFence && line === "```");
+    assert.ok(tokens.filter((token) => token.line === openingFence).every((token) => token.type === "comment"));
+    assert.ok(tokens.filter((token) => token.line === closingFence).every((token) => token.type === "comment"));
+
+    const linkLine = lineOf("See [`helper`]");
+    const helper = tokens.find((token) => token.line === linkLine && textOf(token) === "helper");
+    assert.ok(helper);
+    assert.equal(helper!.type, "function");
+    const example = tokens.find((token) => token.line === linkLine && textOf(token) === "Example");
+    assert.ok(example);
+    assert.equal(example!.type, "class");
+
+    const memberLinkLine = lineOf("Calls [`push`]");
+    const push = tokens.find((token) => token.line === memberLinkLine && textOf(token) === "push");
+    assert.ok(push);
+    assert.equal(push!.type, "method");
 });
 
 test("tokens of every stdlib file stay inside their lines", { skip: !hasStdlib }, () => {

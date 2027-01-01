@@ -185,14 +185,25 @@ export class ProjectIndex {
     moduleIdFor(filePath: string): string | undefined {
         if (!this.stdlibRoot) return undefined;
         const relative = path.relative(this.stdlibRoot, filePath);
-        if (relative.startsWith("..") || path.isAbsolute(relative)) {
-            const base = path.basename(this.stdlibRoot);
-            const index = filePath.toLowerCase().indexOf(base.toLowerCase() + path.sep);
-            if (index < 0) return undefined;
-            const tail = filePath.slice(index + base.length + 1);
-            return moduleIdFromRelative(tail, base);
+        if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+            return moduleIdFromRelative(relative, path.basename(this.stdlibRoot));
         }
-        return moduleIdFromRelative(relative, path.basename(this.stdlibRoot));
+        // The open file may belong to another compiler checkout than the
+        // configured stdlib (for example while editing stdlib source with an
+        // installed compiler on PATH). Recover that checkout's package root by
+        // walking up instead of substring-matching the root name: `cpp_code`
+        // used to produce ids like `Code.VoxLanguageCompiler.third_party.Lib.Code.heap`.
+        const rootName = path.basename(this.stdlibRoot).toLowerCase();
+        let directory = path.dirname(path.resolve(filePath));
+        while (true) {
+            if (path.basename(directory).toLowerCase() === rootName && isPackageRoot(directory)) {
+                return moduleIdFromRelative(path.relative(directory, filePath), path.basename(directory));
+            }
+            const parent = path.dirname(directory);
+            if (parent === directory) break;
+            directory = parent;
+        }
+        return undefined;
     }
 
     // ------------------------------------------------------------------
@@ -470,6 +481,15 @@ function moduleIdFromRelative(relative: string, rootName: string): string {
     const segments = withoutExtension.split("/").filter(Boolean);
     if (segments[segments.length - 1] === "_init_") segments.pop();
     return [rootName, ...segments].join(".");
+}
+
+/** A Vox package root is a directory with an `_init_.v` entry module. */
+function isPackageRoot(directory: string): boolean {
+    try {
+        return fs.statSync(path.join(directory, "_init_.v")).isFile();
+    } catch {
+        return false;
+    }
 }
 
 export function pathOfUri(uri: string): string {

@@ -147,6 +147,7 @@ const documents = new TextDocuments(TextDocument);
 let settings: VoxSettings = {};
 let project = new ProjectIndex({});
 let workspaceRoot: string | undefined;
+let clientSupportsSnippets = false;
 
 /** (Re)builds the workspace index from the current settings. */
 function createProject(): void {
@@ -227,6 +228,8 @@ function revalidateAll(): void {
 
 connection.onInitialize((params: InitializeParams): InitializeResult => {
     settings = (params.initializationOptions ?? {}) as VoxSettings;
+    clientSupportsSnippets =
+        params.capabilities.textDocument?.completion?.completionItem?.snippetSupport === true;
     const folders = params.workspaceFolders?.[0]?.uri;
     // Only a real directory can be a workspace; `file://` or a `git:` view would
     // otherwise make the index scan an entire drive.
@@ -442,7 +445,7 @@ connection.onCompletion((params) => {
     if (!document) return [];
     const file = fileOf(document);
     const offset = file.index.offsetAt(params.position.line, params.position.character);
-    return completionAt(project, file, offset);
+    return completionAt(project, file, offset, { snippets: clientSupportsSnippets });
 });
 
 connection.onReferences((params) => {

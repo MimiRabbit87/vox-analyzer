@@ -155,3 +155,34 @@ test("splitting >> yields two neighbouring > tokens", () => {
         [close + 1, close + 2, ">"],
     ]);
 });
+
+test("reports a missing variable name once", () => {
+    const source = `using Code;
+
+template <typename T, typename Compare>
+class Heap {
+    public void f() {
+        Heap<T, Compare> = Heap<T, Compare>();
+    }
+}
+`;
+    const { errors } = parseText(source);
+    assert.deepEqual(
+        errors.map((error) => error.message),
+        ["Expected identifier after type 'Heap'"],
+    );
+});
+
+test("requires parentheses around if and while conditions", () => {
+    for (const [source, keyword] of [
+        ["void f() { while true {} }", "while"],
+        ["void f() { if true {} }", "if"],
+    ]) {
+        const { errors } = parseText(source);
+        assert.deepEqual(
+            errors.map((error) => error.message),
+            [`Expected '(' after '${keyword}'`],
+        );
+    }
+    assert.deepEqual(parseText("void f() { while (true) {} }").errors, []);
+});

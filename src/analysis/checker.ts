@@ -22,6 +22,7 @@ import { memberDiagnostics } from "./member-checks";
 import { unusedDiagnostics } from "./unused-checks";
 import { switchDiagnostics } from "./switch-checks";
 import { modernDiagnostics } from "./modern-checks";
+import { builtinContainerName, isBuiltinMethod } from "./builtin-members";
 
 export interface CheckOptions {
     maxDiagnostics?: number;
@@ -216,6 +217,15 @@ export function semanticDiagnostics(
                         node.memberToken.start,
                         node.memberToken.end,
                         `module '${objectType.module.id}' has no member '${node.member}'`,
+                    );
+                }
+            } else {
+                const container = builtinContainerName(objectType.typeName);
+                if (container && !isBuiltinMethod(objectType.typeName, node.member)) {
+                    report(
+                        node.memberToken.start,
+                        node.memberToken.end,
+                        `type '${container}' has no member '${node.member}'`,
                     );
                 }
             }
@@ -451,7 +461,15 @@ function checkCall(
 ): void {
     const callee = node.callee;
     const candidates = callCandidates(ctx, callee, node.start);
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) {
+        if (callee.kind !== "identifier" && callee.kind !== "memberAccess") {
+            const typeName = typeOfExpression(ctx, callee, node.start).typeName;
+            if (isNonCallableTypeName(typeName)) {
+                report(node.start, node.end, `cannot call a value of type '${typeName}'`);
+            }
+        }
+        return;
+    }
     const functions = candidates.filter((candidate) => candidate.params !== undefined);
     if (functions.length === 0) return;
     if (!arityMatches(functions, node.args.length)) {
@@ -461,6 +479,41 @@ function checkCall(
 
     const judged = judgeCall(ctx, callName(callee), functions, node.args);
     if (judged.message) report(node.start, node.end, judged.message);
+}
+
+/** Types produced by expressions that can never be called with `()`. */
+const NON_CALLABLE_TYPES = new Set([
+    "int",
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+    "byte",
+    "float",
+    "double",
+    "string",
+    "bool",
+    "char",
+    "void",
+]);
+
+function isNonCallableTypeName(typeName: string | undefined): boolean {
+    if (!typeName) return false;
+    const cleaned = typeName.replace(/\?+$/, "");
+    if (cleaned.endsWith("[]")) return true;
+    if (cleaned.startsWith("tuple[")) return true;
+    const open = cleaned.indexOf("<");
+    if (open > 0) {
+        // `void(Window)` function types are rendered as `void<Window>`;
+        // they are callable and must not be mistaken for a built-in container.
+        const base = cleaned.slice(0, open).trim();
+        return base === "List" || base === "FinalList" || base === "Dict" || base === "FinalDict";
+    }
+    return NON_CALLABLE_TYPES.has(cleaned);
 }
 
 function callName(callee: Expression): string {

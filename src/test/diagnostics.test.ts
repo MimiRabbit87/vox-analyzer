@@ -131,7 +131,7 @@ test("does not report imports that are used", { skip: !hasStdlib }, () => {
     assert.deepEqual(
         checkAll(`using Code;
 using Code.math;
-int x = range(3);
+FinalList<int> xs = range(3);
 double y = math.PI;
 `),
         [],
@@ -575,7 +575,7 @@ test("warns about duplicate imports", { skip: !hasStdlib }, () => {
     const messages = checkAll(`using Code;
 using Code.math;
 using Code.math;
-int x = range(3);
+FinalList<int> xs = range(3);
 double y = math.PI;
 `);
     assert.ok(messages.includes("duplicate import 'Code.math'"), messages.join("\n"));
@@ -772,6 +772,133 @@ class Heap {
     }
 }
 `), []);
+});
+
+test("reports a generic instance returned from a self-returning method", { skip: !hasStdlib }, () => {
+    const source = `using Code;
+
+template <typename T, typename Compare>
+class Heap {
+    private List<T> _inner;
+    private Compare _compare;
+
+    self _init_(Compare compare) {
+        self._inner = [];
+        self._compare = compare;
+    }
+
+    self from_list(Compare compare, List<T> l) {
+        Heap<T, Compare> heap = Heap<T, Compare>(compare);
+        heap._inner = l;
+        return heap;
+    }
+}
+`;
+    assert.deepEqual(check(source), [
+        "cannot return 'Heap<T, Compare>' from 'from_list', which returns 'Heap'",
+    ]);
+    assert.deepEqual(check(source.replace("self from_list", "Heap<T, Compare> from_list")), []);
+});
+
+test("reports a List field assigned to an int", { skip: !hasStdlib }, () => {
+    assert.deepEqual(
+        check(`using Code;
+
+template <typename T, typename Compare>
+class Heap {
+    private List<T> _inner;
+    public void f() {
+        int n = self._inner;
+    }
+}
+`),
+        ["cannot assign 'List<T>' to 'int'"],
+    );
+});
+
+test("accepts an int result assigned to an int8", { skip: !hasStdlib }, () => {
+    assert.deepEqual(
+        check(`using Code;
+List<int> items;
+int8 n = items.size();
+`),
+        [],
+    );
+});
+
+test("reports calling a non-callable call result", { skip: !hasStdlib }, () => {
+    assert.deepEqual(
+        check(`using Code;
+template <typename T>
+class Heap {
+    private List<T> _inner;
+    public void f() {
+        int n = self._inner.size()();
+    }
+}
+`),
+        ["cannot call a value of type 'int'"],
+    );
+    assert.deepEqual(
+        check(`using Code;
+void f() { int n = true(); }
+`),
+        ["cannot call a value of type 'bool'"],
+    );
+});
+
+test("reports unknown members of built-in containers", { skip: !hasStdlib }, () => {
+    assert.deepEqual(
+        check(`using Code;
+class Box {
+    private List<int> _inner;
+    public void f(int i, int best) {
+        self._inner.swap(i, best);
+    }
+}
+`),
+        ["type 'List' has no member 'swap'"],
+    );
+    assert.deepEqual(
+        check(`using Code;
+void f() {
+    List<int> xs;
+    int n = xs.at(0);
+}
+`),
+        ["type 'List' has no member 'at'"],
+    );
+});
+
+test("reports null assigned to non-nullable types", { skip: !hasStdlib }, () => {
+    assert.deepEqual(
+        check(`using Code;
+template <typename T>
+class Heap {
+    private List<T> _inner;
+    public void peek(ref T out) {
+        if (self._inner.empty()) {
+            out = null;
+        }
+        out = self._inner[0];
+    }
+}
+`),
+        ["cannot assign 'null' to non-nullable type 'T'. Use 'T?' instead."],
+    );
+    assert.deepEqual(
+        check(`using Code;
+int x = null;
+`),
+        ["cannot assign 'null' to non-nullable primitive type 'int'. Use 'int?' instead."],
+    );
+    assert.deepEqual(
+        check(`using Code;
+class Node { public int value; }
+void f() { Node n = null; }
+`),
+        [],
+    );
 });
 
 test("accepts generic shapes the compiler allows", { skip: !hasStdlib }, () => {
@@ -1075,4 +1202,3 @@ switch (1) {
 }
 `), ["case expression must have a value, but it is 'void'"]);
 });
-

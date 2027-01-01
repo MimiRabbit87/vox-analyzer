@@ -152,3 +152,26 @@ test("refuses to rename the class through `self`", { skip: !hasStdlib }, () => {
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test("module ids use the real package root instead of a matching path substring", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "vox-lsp-module-id-"));
+    const installed = path.join(root, "installed", "Lib", "Code");
+    const checkout = path.join(root, "mycode", "VoxLanguageCompiler", "third_party", "Lib", "Code");
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(path.join(installed, "_init_.v"), "using Code;\n", "utf8");
+    fs.mkdirSync(checkout, { recursive: true });
+    fs.writeFileSync(path.join(checkout, "_init_.v"), "using Code;\n", "utf8");
+    fs.writeFileSync(path.join(checkout, "heap.v"), "using Code;\n", "utf8");
+    try {
+        const project = new ProjectIndex({ stdlibPath: installed });
+        assert.equal(project.moduleIdFor(path.join(checkout, "heap.v")), "Code.heap");
+
+        // A plain source file outside any `Code` package has no module id.
+        const plain = path.join(root, "mycode", "project", "src", "main.v");
+        fs.mkdirSync(path.dirname(plain), { recursive: true });
+        fs.writeFileSync(plain, "using Code;\n", "utf8");
+        assert.equal(project.moduleIdFor(plain), undefined);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});

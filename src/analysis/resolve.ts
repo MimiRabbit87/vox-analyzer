@@ -11,6 +11,7 @@ import {
     typeRefToString,
 } from "../index/declarations";
 import { ImportInfo, ModuleInfo, ProjectIndex } from "../index/project";
+import { builtinMethodFor, builtinMethodReturnType } from "./builtin-members";
 
 export interface ResolverContext {
     project: ProjectIndex;
@@ -166,14 +167,31 @@ export function localsInScope(file: FileDeclarations, startNode: AstNode | undef
     while (node) {
         if (node.kind === "function" || node.kind === "constructor") {
             for (const param of node.params) {
+                const typeName = typeRefToString(param.type);
                 result.push(
-                    localDecl(file, "param", param.name, typeRefToString(param.type), param.nameToken.start, param.nameToken.end),
+                    localDecl(
+                        file,
+                        "param",
+                        param.name,
+                        // A `*T rest` parameter is a List<T> inside the body.
+                        param.isRest ? `List<${typeName}>` : typeName,
+                        param.nameToken.start,
+                        param.nameToken.end,
+                    ),
                 );
             }
         } else if (node.kind === "lambda") {
             for (const param of node.params) {
+                const typeName = typeRefToString(param.type);
                 result.push(
-                    localDecl(file, "param", param.name, typeRefToString(param.type), param.nameToken.start, param.nameToken.end),
+                    localDecl(
+                        file,
+                        "param",
+                        param.name,
+                        param.isRest ? `List<${typeName}>` : typeName,
+                        param.nameToken.start,
+                        param.nameToken.end,
+                    ),
                 );
             }
         } else if (node.kind === "block" || node.kind === "program") {
@@ -515,7 +533,11 @@ function typeInfoForName(ctx: ResolverContext, typeName: string): TypeInfo {
         return { typeName };
     }
     if (cleaned.startsWith("tuple[")) return { typeName };
-    const classInfo = findClass(ctx, cleaned);
+    // `Heap<T, Compare>` still names the user class `Heap`; looking up the
+    // full rendered type would lose the members of generic classes.
+    const open = cleaned.indexOf("<");
+    const base = open > 0 ? cleaned.slice(0, open).trim() : cleaned;
+    const classInfo = findClass(ctx, base);
     if (classInfo) return { classInfo, typeName };
     return { typeName };
 }
@@ -602,6 +624,13 @@ function typeOfNode(
                     const members = objectType.module.file.topLevel.get(callee.member);
                     if (members && members.length > 0) {
                         return typeInfoForName(ctx, members[0].returnType ?? "any");
+                    }
+                }
+                if (objectType.typeName) {
+                    const method = builtinMethodFor(objectType.typeName, callee.member);
+                    if (method) {
+                        const returnType = builtinMethodReturnType(method);
+                        if (returnType) return typeInfoForName(ctx, returnType);
                     }
                 }
             } else if (callee.kind === "identifier") {

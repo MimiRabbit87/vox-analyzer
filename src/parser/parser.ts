@@ -760,6 +760,7 @@ class Parser {
 
         if (BUILTIN_TYPES.has(this.current.kind)) {
             if (this.peek(1).kind === TokenKind.Identifier) return true;
+            if (this.peek(1).kind === TokenKind.Equal) return true;
             if (this.peek(1).kind === TokenKind.Question && this.peek(2).kind === TokenKind.Identifier) {
                 return true;
             }
@@ -795,6 +796,13 @@ class Parser {
                 this.tokens[afterType + 2]?.kind === TokenKind.Identifier
             ) {
                 return true;
+            }
+            // `Heap<T, Compare> = ...`: a generic type followed by `=` is a
+            // declaration whose variable name is missing, not a comparison.
+            if (this.tokens[afterType]?.kind === TokenKind.Equal) {
+                for (let i = this.pos; i < afterType; i++) {
+                    if (this.tokens[i].kind === TokenKind.Less) return true;
+                }
             }
         }
 
@@ -908,6 +916,36 @@ class Parser {
         }
         if (!this.at(TokenKind.Identifier)) {
             this.error(`Expected identifier after type '${type.name}'`);
+            // The initializer is part of this malformed declaration. Skip it
+            // instead of parsing `=` / `,` as separate statement errors.
+            if (
+                this.at(TokenKind.Equal) ||
+                this.at(TokenKind.Comma) ||
+                this.at(TokenKind.Semicolon)
+            ) {
+                let depth = 0;
+                while (!this.at(TokenKind.EndOfFile)) {
+                    const kind = this.current.kind;
+                    if (
+                        kind === TokenKind.LParen ||
+                        kind === TokenKind.LBracket ||
+                        kind === TokenKind.LBrace
+                    ) {
+                        depth++;
+                    } else if (
+                        kind === TokenKind.RParen ||
+                        kind === TokenKind.RBracket ||
+                        kind === TokenKind.RBrace
+                    ) {
+                        if (depth === 0) break;
+                        depth--;
+                    } else if (kind === TokenKind.Semicolon && depth === 0) {
+                        this.advance();
+                        break;
+                    }
+                    this.advance();
+                }
+            }
             return undefined;
         }
         const nameToken = this.advance();
@@ -1802,7 +1840,7 @@ class Parser {
         let branchStart = startPos;
         for (;;) {
             this.advance(); // `if`
-            const condition = this.parseParenthesizedCondition();
+            const condition = this.parseParenthesizedCondition("if");
             const then = this.parseBody();
             const node = this.mk<IfStatement>(branchStart, {
                 kind: "if",
@@ -1832,7 +1870,7 @@ class Parser {
     private parseWhile(): WhileStatement {
         const startPos = this.pos;
         this.advance();
-        const condition = this.parseParenthesizedCondition();
+        const condition = this.parseParenthesizedCondition("while");
         const body = this.parseBody();
         return this.mk<WhileStatement>(startPos, {
             kind: "while",
@@ -1846,7 +1884,7 @@ class Parser {
         this.advance();
         const body = this.parseBody();
         this.expect(TokenKind.KwWhile, "Expected 'while' after do body");
-        const condition = this.parseParenthesizedCondition();
+        const condition = this.parseParenthesizedCondition("while");
         this.match(TokenKind.Semicolon);
         return this.mk<DoWhileStatement>(startPos, {
             kind: "doWhile",
@@ -2126,13 +2164,16 @@ class Parser {
         return this.parseStatement();
     }
 
-    private parseParenthesizedCondition(): Expression | undefined {
-        if (this.match(TokenKind.LParen)) {
-            const expression = this.parseExpression();
-            this.expect(TokenKind.RParen, "Expected ')' after condition");
-            return expression;
+    private parseParenthesizedCondition(keyword: string): Expression | undefined {
+        if (!this.match(TokenKind.LParen)) {
+            this.error(`Expected '(' after '${keyword}'`);
+            // Continue with the condition so the following block is not
+            // reparsed as separate statements.
+            return this.parseExpression();
         }
-        return this.parseExpression();
+        const expression = this.parseExpression();
+        this.expect(TokenKind.RParen, "Expected ')' after condition");
+        return expression;
     }
 
     private parseSimpleStatement(): Statement | undefined {

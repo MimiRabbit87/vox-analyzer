@@ -1,9 +1,11 @@
 import {
     CompletionItem,
     CompletionItemKind,
+    InsertTextFormat,
     MarkupKind,
     Range,
 } from "vscode-languageserver";
+import { builtinContainerName, builtinMethodsFor } from "../analysis/builtin-members";
 import { DeclInfo, FileDeclarations, compareDeclKind } from "../index/declarations";
 import { ProjectIndex } from "../index/project";
 import {
@@ -16,6 +18,7 @@ import {
     signatureOf,
     typeBeforeOffset,
 } from "../analysis/resolve";
+import type { AstNode } from "../parser/ast";
 
 const KEYWORD_ITEMS: [string, string][] = [
     ["using", "import a module"],
@@ -137,6 +140,18 @@ const MAGIC_METHODS: { name: string; detail: string; isConstructor?: boolean }[]
     { name: "_current_", detail: "magic method: current element — T _current_()" },
 ];
 
+/** Completion items for the methods of a built-in container type. */
+function builtinMemberCompletions(typeName: string | undefined): CompletionItem[] {
+    const container = builtinContainerName(typeName);
+    if (!container) return [];
+    return builtinMethodsFor(typeName).map((method) => ({
+        label: method.name,
+        kind: CompletionItemKind.Method,
+        detail: `${container} method: ${method.detail}`,
+        sortText: `1${method.name}`,
+    }));
+}
+
 function kindOf(decl: DeclInfo): CompletionItemKind {
     switch (decl.kind) {
         case "class":
@@ -219,17 +234,85 @@ function wordEnd(text: string, offset: number, pattern: RegExp): number {
  * client may insert the label at the cursor even when the word is already
  * typed, turning `class` into `classclass`.
  */
+const KEYWORDS_WITHOUT_TRAILING_SPACE = new Set([
+    "List",
+    "Dict",
+    "FinalList",
+    "FinalDict",
+    "tuple",
+    "int",
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+    "byte",
+    "float",
+    "double",
+    "string",
+    "bool",
+    "char",
+    "void",
+    "any",
+    "self",
+    "super",
+    "other",
+    "true",
+    "false",
+    "null",
+    "typeof",
+]);
+
 function withTextEdits(
     items: CompletionItem[],
     file: FileDeclarations,
     start: number,
     end: number,
+    snippets = false,
 ): CompletionItem[] {
     const range = Range.create(file.index.positionAt(start), file.index.positionAt(end));
-    return items.map((item) => ({
-        ...item,
-        textEdit: { range, newText: item.label },
-    }));
+    const hasExistingCall = /^[ \t]*\(/.test(file.text.slice(end));
+    return items.map((item) => {
+        let newText = item.label;
+        let insertTextFormat: InsertTextFormat | undefined;
+        if (item.kind === CompletionItemKind.Keyword) {
+            if (!KEYWORDS_WITHOUT_TRAILING_SPACE.has(item.label)) newText += " ";
+        } else if (
+            item.kind === CompletionItemKind.Function ||
+            item.kind === CompletionItemKind.Method ||
+            item.kind === CompletionItemKind.Constructor
+        ) {
+            if (hasExistingCall) {
+                newText = item.label;
+            } else if (snippets) {
+                newText = `${item.label}($0)`;
+                insertTextFormat = InsertTextFormat.Snippet;
+            } else {
+                newText = `${item.label}()`;
+            }
+        }
+        return {
+            ...item,
+            textEdit: { range, newText },
+            ...(insertTextFormat ? { insertTextFormat } : {}),
+        };
+    });
+}
+
+/** Template parameters visible from `node`, including those of enclosing declarations. */
+function typeParametersInScope(node: AstNode | undefined): string[] {
+    const names: string[] = [];
+    for (let current = node; current; current = current.parent) {
+        const params = (current as AstNode & { typeParams?: string[] }).typeParams;
+        if (!params) continue;
+        for (const name of params) {
+            if (!names.includes(name)) names.push(name);
+        }
+    }
+    return names;
 }
 
 /**
@@ -242,6 +325,7 @@ export function completionAt(
     project: ProjectIndex,
     file: FileDeclarations,
     offset: number,
+    options: { snippets?: boolean } = {},
 ): CompletionItem[] {
     const position = file.index.positionAt(offset);
     if (insideComment(file, offset)) return [];
@@ -257,6 +341,7 @@ export function completionAt(
             file,
             start,
             wordEnd(file.text, offset, /[\w.]/),
+            options.snippets,
         );
     }
 
@@ -271,13 +356,18 @@ export function completionAt(
         const ctx = resolverFor(project, file);
         const base = typeBeforeOffset(ctx, dotOffset);
         const members = membersForType(ctx, base);
-        if (members.length > 0) {
+        const items =
+            members.length > 0
+                ? dedupe(members.map((m) => itemForDecl(m, "0")))
+                : dedupe(builtinMemberCompletions(base?.typeName));
+        if (items.length > 0) {
             const lineStart = file.index.lineStarts[position.line];
             return withTextEdits(
-                dedupe(members.map((m) => itemForDecl(m, "0"))),
+                items,
                 file,
                 lineStart + wordStart,
                 wordEnd(file.text, offset, /[A-Za-z0-9_]/),
+                options.snippets,
             );
         }
         return [];
@@ -289,6 +379,7 @@ export function completionAt(
         file,
         lineStart + wordStart,
         wordEnd(file.text, offset, /[A-Za-z0-9_]/),
+        options.snippets,
     );
 }
 
@@ -324,6 +415,17 @@ function bareCompletions(
     // 1. locals and parameters
     for (const local of localsInScope(file, node, offset)) {
         items.push(itemForDecl(local, "0"));
+    }
+
+    // Template type parameters (`T`, `Compare`, ...) act as types in the
+    // declaration, including multi-character names.
+    for (const typeParam of typeParametersInScope(node)) {
+        items.push({
+            label: typeParam,
+            kind: CompletionItemKind.TypeParameter,
+            detail: "template type parameter",
+            sortText: `0${typeParam}`,
+        });
     }
 
     // 2. members of the enclosing class

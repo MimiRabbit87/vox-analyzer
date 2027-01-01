@@ -4,6 +4,7 @@ import { ProjectIndex } from "../index/project";
 import { AstNode, walkAst } from "../parser/ast";
 import {
     ResolverContext,
+    enclosingClass,
     findClass,
     isDerivedFrom,
     membersOfClass,
@@ -62,12 +63,45 @@ export function typeDiagnostics(project: ProjectIndex, file: FileDeclarations): 
             case "new":
             case "cast":
             case "type":
+            case "memberAccess":
             case "identifier":
             case "call":
                 return typeOfExpression(ctx, node as never, node.start).typeName;
             default:
                 return undefined;
         }
+    };
+
+    const isNullLiteral = (node: AstNode | undefined): boolean =>
+        node?.kind === "literal" && node.literalKind === "null";
+
+    const isTemplateParameterAt = (node: AstNode, name: string): boolean => {
+        for (let current: AstNode | undefined = node; current; current = current.parent) {
+            const params = (current as AstNode & { typeParams?: string[] }).typeParams;
+            if (params?.includes(name)) return true;
+        }
+        return false;
+    };
+
+    const nullAssignmentProblem = (expected: string, node: AstNode): string | undefined => {
+        const cleaned = expected.replace(/\?+$/, "");
+        if (cleaned !== expected || cleaned === "any") return undefined;
+        const base = cleaned.split("<")[0].trim();
+        // Class/interface references can hold null in Vox 2.4.1.
+        if (findClass(ctx, base)) return undefined;
+        if (isTemplateParameterAt(node, expected)) {
+            return `cannot assign 'null' to non-nullable type '${expected}'. Use '${expected}?' instead.`;
+        }
+        const primitiveLike =
+            PRIMITIVE_NAMES.has(cleaned) ||
+            cleaned.endsWith("[]") ||
+            cleaned.startsWith("tuple[") ||
+            base === "List" ||
+            base === "FinalList" ||
+            base === "Dict" ||
+            base === "FinalDict";
+        if (!primitiveLike) return undefined;
+        return `cannot assign 'null' to non-nullable primitive type '${expected}'. Use '${expected}?' instead.`;
     };
 
     /**
@@ -130,6 +164,16 @@ export function typeDiagnostics(project: ProjectIndex, file: FileDeclarations): 
             for (const declarator of node.declarators) {
                 const initializer = declarator.initializer;
                 if (!initializer) continue;
+                if (isNullLiteral(initializer)) {
+                    const problem = nullAssignmentProblem(expected, node);
+                    if (problem) {
+                        report(
+                            { start: declarator.nameToken.start, end: declarator.nameToken.end },
+                            problem,
+                        );
+                    }
+                    continue;
+                }
                 const actual = actualType(initializer);
                 if (!actual) continue;
                 const problem = assignmentProblem(ctx, expected, actual);
@@ -142,6 +186,11 @@ export function typeDiagnostics(project: ProjectIndex, file: FileDeclarations): 
         if (node.kind === "assignment" && node.operator === "=") {
             const expected = lvalueType(node.target);
             if (!expected) return;
+            if (isNullLiteral(node.value)) {
+                const problem = nullAssignmentProblem(expected, node);
+                if (problem) report(node, problem);
+                return;
+            }
             const actual = actualType(node.value);
             if (!actual) return;
             const problem = assignmentProblem(ctx, expected, actual);
@@ -183,7 +232,14 @@ export function typeDiagnostics(project: ProjectIndex, file: FileDeclarations): 
         if (node.kind === "function") {
             const returnType = node.returnType;
             if (!returnType || !node.body) return;
-            const expected = typeRefToString(returnType);
+            let expected = typeRefToString(returnType);
+            // In a generic class `self` is the bare class name, not the
+            // instantiated `Class<T, ...>`; the compiler rejects returning an
+            // instantiated object from such a method.
+            if (expected === "self") {
+                const owner = enclosingClass(file, node);
+                if (owner) expected = owner.name;
+            }
 
             walkAst(node.body, (child) => {
                 if (child.kind !== "return") return;
@@ -509,14 +565,21 @@ function compareShapes(ctx: ResolverContext, expected: TypeShape, actual: TypeSh
         // `List<T>`/`FinalList<T>` and `List<int>`/`Dict<...>` pairs are left
         // alone: the compiler allows some of these conversions and the exact
         // rules are not worth guessing at.
-        if (CONTAINERS.has(expected.base) || CONTAINERS.has(actual.base)) return "unknown";
+        const expectedContainer = CONTAINERS.has(expected.base);
+        const actualContainer = CONTAINERS.has(actual.base);
+        if (expectedContainer && actualContainer) return "unknown";
+        // A container cannot be assigned to an unrelated non-container type
+        // (`int n = self._inner;`), unless the other side is `any`/`self`.
+        if (expectedContainer || actualContainer) {
+            return nameCompatible(ctx, expected.base, actual.base) ? "ok" : "mismatch";
+        }
         return nameCompatible(ctx, expected.base, actual.base) ? "ok" : "mismatch";
     }
-    if (!CONTAINERS.has(expected.base)) return "ok";
     // `List()` is a raw `List`, and the compiler does not infer its type
     // arguments from the target: assigning it to `List<int>`/`List<T>` is an
-    // error. The same holds for the other built-in containers.
+    // error. The same applies to raw user generic classes (`Box` vs `Box<int>`).
     if (expected.args.length !== actual.args.length) return "mismatch";
+    if (!CONTAINERS.has(expected.base)) return "ok";
     let unknown = false;
     for (let i = 0; i < expected.args.length; i++) {
         const verdict = compareShapes(ctx, expected.args[i], actual.args[i]);
