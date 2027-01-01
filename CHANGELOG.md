@@ -3,6 +3,13 @@
 All notable changes to `vox-analyzer`. The LSP reports its own version through
 `vox-lsp --version` and `serverInfo`, so this file follows the same numbers.
 
+## 0.24.5 — 2027-01-01
+
+- Formatting now removes blank lines between a `template <...>` header and the declaration
+  it applies to, even when those blank lines are already present in the source. 0.24.4
+  stopped the formatter from inserting them; this makes the layout mandatory.
+- 206 tests.
+
 ## 0.24.4 — 2027-01-01
 
 - Type checking now reports the compiler's error when a raw built-in container

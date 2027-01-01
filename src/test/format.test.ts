@@ -641,3 +641,14 @@ test("removes spaces inside template and generic brackets", { skip: !hasStdlib }
     );
     assert.equal(format("List < int > xs = [];"), "List<int> xs = [];\n");
 });
+
+test("removes blank lines between a template header and its declaration", { skip: !hasStdlib }, () => {
+    assert.equal(
+        format("template < typename T >\n\n\nclass Heap {}"),
+        "template <typename T>\nclass Heap {}\n",
+    );
+    assert.equal(
+        format("using Code;\n\ntemplate <typename T>\n\nclass Heap {}"),
+        "using Code;\n\ntemplate <typename T>\nclass Heap {}\n",
+    );
+});

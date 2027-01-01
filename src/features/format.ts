@@ -222,7 +222,7 @@ function formatOnce(file: FileDeclarations): string {
     }
     for (const line of lines) line.pieces.sort((a, b) => a.start - b.start);
 
-    const { blankBefore, blankAfter } = declarationBlankLines(file);
+    const { blankBefore, blankAfter, noBlank } = declarationBlankLines(file);
     const continuationIndent = continuationLines(file);
     const caseBodyLines = caseBodyIndentLines(file);
     const output: string[] = [];
@@ -261,6 +261,10 @@ function formatOnce(file: FileDeclarations): string {
         }
 
         if (info.raw.trim().length === 0) {
+            if (noBlank.has(line)) {
+                depth = Math.max(0, depth + opens - closes);
+                continue;
+            }
             pendingBlank = output.length > 0;
             depth = Math.max(0, depth + opens - closes);
             continue;
@@ -749,9 +753,11 @@ function wrapLine(rendered: { text: string; breaks: number[] }, indent: string):
 function declarationBlankLines(file: FileDeclarations): {
     blankBefore: Set<number>;
     blankAfter: Set<number>;
+    noBlank: Set<number>;
 } {
     const blankBefore = new Set<number>();
     const blankAfter = new Set<number>();
+    const noBlank = new Set<number>();
     const lineOf = (offset: number): number => file.index.positionAt(offset).line;
 
     const isBlockDeclaration = (node: AstNode): boolean =>
@@ -767,8 +773,19 @@ function declarationBlankLines(file: FileDeclarations): {
     const headerLine = (node: AstNode): number =>
         lineOf(templateHeaderStart(file, node.start) ?? node.start);
 
+    // A template header belongs to the declaration below it: even a blank line
+    // the author wrote between the two is removed.
+    const suppressTemplateGap = (declaration: AstNode): void => {
+        const start = templateHeaderStart(file, declaration.start);
+        if (start === undefined) return;
+        const from = lineOf(start);
+        const to = lineOf(declaration.start);
+        for (let line = from + 1; line < to; line++) noBlank.add(line);
+    };
+
     for (const statement of file.program.body) {
         if (!isBlockDeclaration(statement)) continue;
+        suppressTemplateGap(statement);
         blankBefore.add(headerLine(statement));
         blankAfter.add(lineOf(statement.end));
     }
@@ -777,6 +794,7 @@ function declarationBlankLines(file: FileDeclarations): {
         if (node.kind !== "class") return;
         const members = node.members;
         members.forEach((member, position) => {
+            suppressTemplateGap(member);
             const isFunction = member.kind === "function" || member.kind === "constructor";
             if (!isFunction) return;
             if (position > 0) {
@@ -788,7 +806,7 @@ function declarationBlankLines(file: FileDeclarations): {
         });
     });
 
-    return { blankBefore, blankAfter };
+    return { blankBefore, blankAfter, noBlank };
 }
 
 /**
