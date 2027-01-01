@@ -3,6 +3,19 @@
 All notable changes to `vox-analyzer`. The LSP reports its own version through
 `vox-lsp --version` and `serverInfo`, so this file follows the same numbers.
 
+## 0.24.4 — 2027-01-01
+
+- Type checking now reports the compiler's error when a raw built-in container
+  constructor is assigned to a parameterized one, e.g. `self._inner = List();` where
+  `_inner` is `List<T>`: `cannot assign 'List' to 'List<T>'`. `List<T>()`, `List<int>()`
+  and the list literal `[]` remain accepted.
+- Type inference now handles type spellings used as expressions (`List()`, `List<T>()`)
+  and keeps generic arguments on `new` expressions (`new Box<int>()`).
+- Generic and template brackets no longer keep spaces at their inner edges:
+  `template < typename T >` formats as `template <typename T>` and `List < int >` as
+  `List<int>`. Comparison operators such as `a < b` are unchanged.
+- 205 tests.
+
 ## 0.24.3 — 2027-01-01
 
 - Completion is no longer offered inside comments (`//`, `/- ... -/`, `/* ... */`).

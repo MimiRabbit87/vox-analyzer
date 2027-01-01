@@ -633,3 +633,11 @@ test("does not format an empty template parameter list", { skip: !hasStdlib }, (
     assert.equal(formatText(file), source);
     assert.equal(format(source), source);
 });
+
+test("removes spaces inside template and generic brackets", { skip: !hasStdlib }, () => {
+    assert.equal(
+        format("template < typename T >\nclass Heap {}"),
+        "template <typename T>\nclass Heap {}\n",
+    );
+    assert.equal(format("List < int > xs = [];"), "List<int> xs = [];\n");
+});

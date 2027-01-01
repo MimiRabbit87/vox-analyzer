@@ -555,8 +555,15 @@ function typeOfNode(
             if (base) return typeInfoForName(ctx, base);
             return {};
         }
-        case "new":
-            return typeInfoForName(ctx, node.type.name);
+        case "type":
+            // `List()` / `List<T>()` are parsed as a type used as an
+            // expression. Its type is the type written before the `()`.
+            return typeInfoForName(ctx, typeRefToString(node));
+        case "new": {
+            const classInfo = findClass(ctx, node.type.name);
+            const typeName = typeRefToString(node.type);
+            return classInfo ? { classInfo, typeName } : typeInfoForName(ctx, typeName);
+        }
         case "cast":
             return typeInfoForName(ctx, node.type.name);
         case "literal": {
@@ -886,4 +893,3 @@ export function renderParamInfo(param: ParamInfo): string {
 export function uriForPath(filePath: string): string {
     return URI.file(filePath).toString();
 }
-

@@ -740,6 +740,40 @@ Dict<string, string> labels = counts;
 `), ["cannot assign 'List<int>' to 'List<string>'", "cannot assign 'Dict<string, int>' to 'Dict<string, string>'"]);
 });
 
+test("rejects raw built-in containers assigned to parameterized ones", { skip: !hasStdlib }, () => {
+    assert.deepEqual(check(`List<int> ints = List();
+Dict<string, int> counts = Dict();
+`), ["cannot assign 'List' to 'List<int>'", "cannot assign 'Dict' to 'Dict<string, int>'"]);
+
+    assert.deepEqual(
+        check(`template <typename T>
+class Heap {
+    private List<T> _inner;
+    public self _init_() {
+        self._inner = List();
+    }
+}
+`),
+        ["cannot assign 'List' to 'List<T>'"],
+    );
+});
+
+test("accepts explicit and literal generic containers", { skip: !hasStdlib }, () => {
+    assert.deepEqual(check(`List<int> ints = List<int>();
+List<int> literal = [];
+Dict<string, int> counts = Dict<string, int>();
+
+template <typename T>
+class Heap {
+    private List<T> _inner;
+    public self _init_() {
+        self._inner = List<T>();
+        self._inner = [];
+    }
+}
+`), []);
+});
+
 test("accepts generic shapes the compiler allows", { skip: !hasStdlib }, () => {
     assert.deepEqual(check(`List<int> a = [];
 List<int> b = a;
@@ -1041,5 +1075,4 @@ switch (1) {
 }
 `), ["case expression must have a value, but it is 'void'"]);
 });
-
 

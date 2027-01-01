@@ -535,6 +535,7 @@ function isGenericBase(token: Token | CommentToken | undefined): boolean {
     if (!token) return false;
     // `List`/`Dict`/... are lexed as keywords, user types as identifiers.
     if (GENERIC_TYPES.has(token.text)) return true;
+    if (kindIs(token, TokenKind.KwTemplate)) return true;
     return kindIs(token, TokenKind.Identifier) && /^[A-Z]/.test(token.text);
 }
 
@@ -589,12 +590,24 @@ function spaceBetween(
         kindIs(previous, TokenKind.Question)
     ) {
         const gap = sourceText.slice(previous.end, current.start);
+        const genericEdge = isTypeArgumentEdge(tokens, index);
+        // No padding just inside generic/template brackets, and no space
+        // between a type name and its `<` (`List < int >` -> `List<int>`).
+        // `template <...>` keeps its space via the case above.
+        if (
+            genericEdge &&
+            (kindIs(previous, TokenKind.Less) ||
+                kindIs(current, TokenKind.Greater) ||
+                kindIs(current, TokenKind.Less))
+        ) {
+            return "";
+        }
         // `<` and `>` are shared by generics and comparisons, so a single space
         // (or no space) is kept as the author wrote it. Anything else — a line
         // break flattened into spaces, or stray runs of whitespace — is
         // normalised: tight for a generic argument list, one space otherwise.
         if (gap === "" || gap === " ") return gap;
-        return isTypeArgumentEdge(tokens, index) ? "" : " ";
+        return genericEdge ? "" : " ";
     }
     if (kindIs(current, TokenKind.LBracket)) {
         return needsSpaceBeforeGroup(prevKind) ? " " : "";

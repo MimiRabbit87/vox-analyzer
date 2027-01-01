@@ -250,7 +250,7 @@ npm ci                               # installs from package-lock.json
 npm run build
 node dist/server.js --stdio          # editor launches this
 node dist/test/smoke.js              # end-to-end LSP check
-npm test                             # full suite (202 tests)
+npm test                             # full suite (205 tests)
 npm run verify                       # build + tests + grammar check
 node dist/tools/parse-stdlib.js "I:\cpp_code\VoxLanguageCompiler\third_party\Lib\Code"
 ```

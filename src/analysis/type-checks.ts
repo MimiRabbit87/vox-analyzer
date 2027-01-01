@@ -61,6 +61,7 @@ export function typeDiagnostics(project: ProjectIndex, file: FileDeclarations): 
             case "literal":
             case "new":
             case "cast":
+            case "type":
             case "identifier":
             case "call":
                 return typeOfExpression(ctx, node as never, node.start).typeName;
@@ -512,7 +513,10 @@ function compareShapes(ctx: ResolverContext, expected: TypeShape, actual: TypeSh
         return nameCompatible(ctx, expected.base, actual.base) ? "ok" : "mismatch";
     }
     if (!CONTAINERS.has(expected.base)) return "ok";
-    if (expected.args.length !== actual.args.length) return "unknown";
+    // `List()` is a raw `List`, and the compiler does not infer its type
+    // arguments from the target: assigning it to `List<int>`/`List<T>` is an
+    // error. The same holds for the other built-in containers.
+    if (expected.args.length !== actual.args.length) return "mismatch";
     let unknown = false;
     for (let i = 0; i < expected.args.length; i++) {
         const verdict = compareShapes(ctx, expected.args[i], actual.args[i]);
