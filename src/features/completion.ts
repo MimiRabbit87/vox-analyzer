@@ -2,6 +2,7 @@ import {
     CompletionItem,
     CompletionItemKind,
     MarkupKind,
+    Range,
 } from "vscode-languageserver";
 import { DeclInfo, FileDeclarations, compareDeclKind } from "../index/declarations";
 import { ProjectIndex } from "../index/project";
@@ -31,6 +32,13 @@ const KEYWORD_ITEMS: [string, string][] = [
     ["extern", "declare C++ bindings"],
     ["signal", "declare a signal"],
     ["template", "declare template parameters"],
+    ["typename", "template type parameter"],
+    ["friend", "grant member access"],
+    ["modify", "modify declaration"],
+    ["ref", "pass or store by reference"],
+    ["weak", "weak reference"],
+    ["CanAppend", "declare an append-capable class"],
+    ["Append", "declare an Append class"],
     ["const", "constant declaration"],
     ["public", "access modifier"],
     ["private", "access modifier"],
@@ -90,6 +98,45 @@ const KEYWORD_ITEMS: [string, string][] = [
     ["tuple", "fixed-size heterogeneous container"],
 ];
 
+/** Class magic methods recognised by the Vox 2.4.1 compiler. */
+const MAGIC_METHODS: { name: string; detail: string; isConstructor?: boolean }[] = [
+    { name: "_init_", detail: "magic method: constructor — self _init_(...)", isConstructor: true },
+    { name: "_new_", detail: "magic method: conversion constructor — 1 parameter", isConstructor: true },
+    { name: "_del_", detail: "magic method: destructor — void _del_()" },
+    { name: "_startWith_", detail: "magic method: with-block entry — void _startWith_()" },
+    { name: "_endWith_", detail: "magic method: with-block exit — void _endWith_()" },
+    { name: "_string_", detail: "magic method: string _string_()" },
+    { name: "_bool_", detail: "magic method: bool _bool_()" },
+    { name: "_int_", detail: "magic method: int _int_()" },
+    { name: "_char_", detail: "magic method: char _char_()" },
+    { name: "_float_", detail: "magic method: float _float_()" },
+    { name: "_double_", detail: "magic method: double _double_()" },
+    { name: "_hash_", detail: "magic method: int64 _hash_()" },
+    { name: "_list_", detail: "magic method: List<T> _list_()" },
+    { name: "_finalList_", detail: "magic method: FinalList<T> _finalList_()" },
+    { name: "_dict_", detail: "magic method: Dict<K, V> _dict_()" },
+    { name: "_finalDict_", detail: "magic method: FinalDict<K, V> _finalDict_()" },
+    { name: "_index_", detail: "magic method: index operator — T _index_(int index)" },
+    { name: "_call_", detail: "magic method: call operator — R _call_(...)" },
+    { name: "_neg_", detail: "magic method: unary minus — ClassName _neg_()" },
+    { name: "_not_", detail: "magic method: logical not — R _not_()" },
+    { name: "_eq_", detail: "magic method: bool _eq_(ClassName other)" },
+    { name: "_ne_", detail: "magic method: bool _ne_(ClassName other)" },
+    { name: "_lt_", detail: "magic method: bool _lt_(ClassName other)" },
+    { name: "_le_", detail: "magic method: bool _le_(ClassName other)" },
+    { name: "_gt_", detail: "magic method: bool _gt_(ClassName other)" },
+    { name: "_ge_", detail: "magic method: bool _ge_(ClassName other)" },
+    { name: "_add_", detail: "magic method: operator + — ClassName _add_(ClassName other)" },
+    { name: "_sub_", detail: "magic method: operator - — ClassName _sub_(ClassName other)" },
+    { name: "_mul_", detail: "magic method: operator * — ClassName _mul_(ClassName other)" },
+    { name: "_div_", detail: "magic method: operator / — ClassName _div_(ClassName other)" },
+    { name: "_mod_", detail: "magic method: operator % — ClassName _mod_(ClassName other)" },
+    { name: "_begin_", detail: "magic method: iterator start — Iterator _begin_()" },
+    { name: "_done_", detail: "magic method: iterator end test — bool _done_()" },
+    { name: "_next_", detail: "magic method: advance iterator — void _next_()" },
+    { name: "_current_", detail: "magic method: current element — T _current_()" },
+];
+
 function kindOf(decl: DeclInfo): CompletionItemKind {
     switch (decl.kind) {
         case "class":
@@ -137,6 +184,55 @@ function itemForDecl(decl: DeclInfo, sortPrefix: string): CompletionItem {
 }
 
 /**
+ * True when `offset` is inside a comment: after its opening delimiter and
+ * before its closing delimiter. The end of a line comment is still comment
+ * text, and an unterminated block comment runs to the end of the file.
+ */
+function insideComment(file: FileDeclarations, offset: number): boolean {
+    for (const comment of file.comments) {
+        if (comment.start >= offset) break;
+        if (comment.style === "line") {
+            if (offset <= comment.end) return true;
+            continue;
+        }
+        if (offset < comment.end) return true;
+        if (
+            offset === comment.end &&
+            !comment.text.endsWith("*/") &&
+            !comment.text.endsWith("-/")
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Extend an identifier prefix to the whole word, so a completion replaces it. */
+function wordEnd(text: string, offset: number, pattern: RegExp): number {
+    let end = offset;
+    while (end < text.length && pattern.test(text[end])) end++;
+    return end;
+}
+
+/**
+ * Attach an explicit replacement range to every item. Without `textEdit`, a
+ * client may insert the label at the cursor even when the word is already
+ * typed, turning `class` into `classclass`.
+ */
+function withTextEdits(
+    items: CompletionItem[],
+    file: FileDeclarations,
+    start: number,
+    end: number,
+): CompletionItem[] {
+    const range = Range.create(file.index.positionAt(start), file.index.positionAt(end));
+    return items.map((item) => ({
+        ...item,
+        textEdit: { range, newText: item.label },
+    }));
+}
+
+/**
  * Completion at `offset`:
  *  - after `using `  -> module ids
  *  - after `x.`      -> members of the inferred type / module
@@ -148,25 +244,52 @@ export function completionAt(
     offset: number,
 ): CompletionItem[] {
     const position = file.index.positionAt(offset);
+    if (insideComment(file, offset)) return [];
     const line = file.index.lineText(position.line);
     const prefix = line.slice(0, position.character);
 
-    if (/^\s*using\s+[\w.]*$/.test(prefix)) {
-        return moduleCompletions(project);
+    const using = /^\s*using\s+([\w.]*)$/.exec(prefix);
+    if (using) {
+        const lineStart = file.index.lineStarts[position.line];
+        const start = lineStart + prefix.length - using[1].length;
+        return withTextEdits(
+            moduleCompletions(project),
+            file,
+            start,
+            wordEnd(file.text, offset, /[\w.]/),
+        );
     }
 
-    let index = prefix.length - 1;
-    while (index >= 0 && (prefix[index] === " " || prefix[index] === "\t")) index--;
-    if (index >= 0 && prefix[index] === ".") {
-        const dotOffset = file.index.lineStarts[position.line] + index;
+    // Find the identifier prefix being typed, even when it follows a dot:
+    // `self.hp`, `math.sq` and `p.` all end in a member-completion position.
+    let wordStart = prefix.length;
+    while (wordStart > 0 && /[A-Za-z0-9_]/.test(prefix[wordStart - 1])) wordStart--;
+    const beforeWord = prefix.slice(0, wordStart).replace(/[ \t]+$/, "");
+    if (beforeWord.endsWith(".")) {
+        const dotOffset =
+            file.index.lineStarts[position.line] + beforeWord.length - 1;
         const ctx = resolverFor(project, file);
         const base = typeBeforeOffset(ctx, dotOffset);
         const members = membersForType(ctx, base);
-        if (members.length > 0) return dedupe(members.map((m) => itemForDecl(m, "0")));
+        if (members.length > 0) {
+            const lineStart = file.index.lineStarts[position.line];
+            return withTextEdits(
+                dedupe(members.map((m) => itemForDecl(m, "0"))),
+                file,
+                lineStart + wordStart,
+                wordEnd(file.text, offset, /[A-Za-z0-9_]/),
+            );
+        }
         return [];
     }
 
-    return bareCompletions(project, file, offset);
+    const lineStart = file.index.lineStarts[position.line];
+    return withTextEdits(
+        bareCompletions(project, file, offset),
+        file,
+        lineStart + wordStart,
+        wordEnd(file.text, offset, /[A-Za-z0-9_]/),
+    );
 }
 
 function moduleCompletions(project: ProjectIndex): CompletionItem[] {
@@ -196,16 +319,41 @@ function bareCompletions(
 ): CompletionItem[] {
     const ctx = resolverFor(project, file);
     const items: CompletionItem[] = [];
+    const node = nodeAt(file, offset);
 
     // 1. locals and parameters
-    for (const local of localsInScope(file, nodeAt(file, offset), offset)) {
+    for (const local of localsInScope(file, node, offset)) {
         items.push(itemForDecl(local, "0"));
     }
 
     // 2. members of the enclosing class
-    const classInfo = enclosingClass(file, nodeAt(file, offset));
+    const classInfo = enclosingClass(file, node);
     if (classInfo) {
         for (const member of allMembers(ctx, classInfo)) items.push(itemForDecl(member, "1"));
+
+        // At class-member level, offer magic-method declarations that the class
+        // has not declared yet. Inside a method body they would be misplaced.
+        let memberLevel = false;
+        for (let current = node; current; current = current.parent) {
+            if (current.kind === "block") break;
+            if (current.kind === "class") {
+                memberLevel = true;
+                break;
+            }
+        }
+        if (memberLevel) {
+            for (const magic of MAGIC_METHODS) {
+                if ((classInfo.members.get(magic.name)?.length ?? 0) > 0) continue;
+                items.push({
+                    label: magic.name,
+                    kind: magic.isConstructor
+                        ? CompletionItemKind.Constructor
+                        : CompletionItemKind.Method,
+                    detail: magic.detail,
+                    sortText: `1${magic.name}`,
+                });
+            }
+        }
     }
 
     // 3. this file's declarations

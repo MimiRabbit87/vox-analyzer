@@ -670,16 +670,25 @@ class Parser {
         const params: string[] = [];
         this.advance(); // template
         this.expect(TokenKind.Less, "Expected '<' after 'template'");
-        while (!this.at(TokenKind.Greater) && !this.at(TokenKind.Shr) && !this.at(TokenKind.EndOfFile)) {
-            if (this.at(TokenKind.KwTypename)) {
+        // The compiler requires at least one `typename Name`. Reject empty or
+        // otherwise malformed lists instead of silently accepting `template<>`.
+        if (
+            this.at(TokenKind.Greater) ||
+            this.at(TokenKind.Shr) ||
+            this.at(TokenKind.EndOfFile)
+        ) {
+            this.error("Expected 'typename' in template parameter list");
+        } else {
+            while (true) {
+                if (!this.at(TokenKind.KwTypename)) {
+                    this.error("Expected 'typename' in template parameter list");
+                    break;
+                }
                 this.advance();
                 if (this.at(TokenKind.Identifier)) params.push(this.advance().value);
                 else this.error("Expected template parameter name");
-            } else {
-                // Tolerate unknown content.
-                this.advance();
+                if (!this.match(TokenKind.Comma)) break;
             }
-            if (!this.match(TokenKind.Comma)) break;
         }
         this.eatGreater();
         return params;

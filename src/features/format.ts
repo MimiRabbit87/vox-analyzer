@@ -42,6 +42,9 @@ interface LineInfo {
  */
 export function formatDocument(file: FileDeclarations, options?: FormatOptions): TextEdit[] {
     applyOptions(options);
+    // Formatting is only safe for source that parses: an error-recovery AST
+    // can describe tokens in ways the author never wrote.
+    if (file.errors.length > 0) return [];
     const text = formatText(file);
     if (text === file.text) return [];
     return [
@@ -57,15 +60,21 @@ export function formatDocument(file: FileDeclarations, options?: FormatOptions):
 
 /** Formatted text of the whole document, without building an edit. */
 export function formatText(file: FileDeclarations): string {
+    if (file.errors.length > 0) return file.text;
     // Formatting works on "\n" internally; the file's own line ending is put
     // back afterwards so a CRLF checkout does not become a whole-file diff.
     const lineEnding = file.text.includes("\r\n") ? "\r\n" : "\n";
     let text = formatOnce(file);
     for (let pass = 0; pass < MAX_FORMAT_PASSES && text !== file.text; pass++) {
-        const next = formatOnce(analyzeFile(file.path, text));
+        const nextFile = analyzeFile(file.path, text);
+        // Never emit output that the parser considers broken, even if a
+        // formatting pass itself introduced the error.
+        if (nextFile.errors.length > 0) return file.text;
+        const next = formatOnce(nextFile);
         if (next === text) break;
         text = next;
     }
+    if (analyzeFile(file.path, text).errors.length > 0) return file.text;
     return lineEnding === "\n" ? text : text.replace(/\n/g, lineEnding);
 }
 
@@ -106,6 +115,7 @@ export function formatRange(
     options?: FormatOptions,
 ): TextEdit[] {
     applyOptions(options);
+    if (file.errors.length > 0) return [];
     const index = file.index;
     const lineCount = index.lineCount;
     const first = Math.max(0, Math.min(range.start.line, lineCount - 1));
@@ -156,7 +166,11 @@ export function formatRange(
         .map((line, position) => (position === 0 ? line.slice(baseIndent.length) : line.startsWith(baseIndent) ? line.slice(baseIndent.length) : line))
         .join("\n");
 
-    const formatted = formatText(analyzeFile(file.path, dedented));
+    const snippet = analyzeFile(file.path, dedented);
+    // A selection that is not syntactically self-contained cannot be
+    // formatted safely on its own.
+    if (snippet.errors.length > 0) return [];
+    const formatted = formatText(snippet);
     const reindentedText = formatted
         .split("\n")
         .map((line) => (line.length > 0 ? baseIndent + line : line))
@@ -565,6 +579,7 @@ function spaceBetween(
     }
     if (kindIs(previous, TokenKind.Dot) || kindIs(previous, TokenKind.At)) return "";
     if (kindIs(previous, TokenKind.LParen) || kindIs(previous, TokenKind.LBracket)) return "";
+    if (kindIs(previous, TokenKind.KwTemplate) && kindIs(current, TokenKind.Less)) return " ";
     if (
         kindIs(current, TokenKind.Less) ||
         kindIs(current, TokenKind.Greater) ||
@@ -733,9 +748,15 @@ function declarationBlankLines(file: FileDeclarations): {
         node.kind === "function" ||
         node.kind === "constructor";
 
+    // The parser consumes a `template <...>` prefix before the declaration's
+    // own start, so the blank line belongs before the template line rather
+    // than between it and `class`.
+    const headerLine = (node: AstNode): number =>
+        lineOf(templateHeaderStart(file, node.start) ?? node.start);
+
     for (const statement of file.program.body) {
         if (!isBlockDeclaration(statement)) continue;
-        blankBefore.add(lineOf(statement.start));
+        blankBefore.add(headerLine(statement));
         blankAfter.add(lineOf(statement.end));
     }
 
@@ -746,7 +767,7 @@ function declarationBlankLines(file: FileDeclarations): {
             const isFunction = member.kind === "function" || member.kind === "constructor";
             if (!isFunction) return;
             if (position > 0) {
-                blankBefore.add(lineOf(member.start));
+                blankBefore.add(headerLine(member));
             }
             if (position < members.length - 1) {
                 blankAfter.add(lineOf(member.end));
@@ -755,6 +776,50 @@ function declarationBlankLines(file: FileDeclarations): {
     });
 
     return { blankBefore, blankAfter };
+}
+
+/**
+ * Offset of the `template` keyword when a template header immediately precedes
+ * `declarationStart`, or undefined when it does not.
+ */
+function templateHeaderStart(file: FileDeclarations, declarationStart: number): number | undefined {
+    const tokens = file.tokens;
+    let low = 0;
+    let high = tokens.length - 1;
+    let close = -1;
+    while (low <= high) {
+        const mid = (low + high) >> 1;
+        if (tokens[mid].end <= declarationStart) {
+            close = mid;
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+    if (close < 0) return undefined;
+    const closing = tokens[close];
+    if (closing.kind !== TokenKind.Greater && closing.kind !== TokenKind.Shr) return undefined;
+    // Only whitespace may separate the `>` from the declaration it applies to.
+    if (file.text.slice(closing.end, declarationStart).trim().length > 0) return undefined;
+
+    let depth = 0;
+    for (let index = close; index >= 0; index--) {
+        const kind = tokens[index].kind;
+        if (kind === TokenKind.Greater) {
+            depth++;
+        } else if (kind === TokenKind.Shr) {
+            depth += 2;
+        } else if (kind === TokenKind.Less) {
+            depth--;
+            if (depth <= 0) {
+                const template = tokens[index - 1];
+                return template && template.kind === TokenKind.KwTemplate
+                    ? template.start
+                    : undefined;
+            }
+        }
+    }
+    return undefined;
 }
 
 /**

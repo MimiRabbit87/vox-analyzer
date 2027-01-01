@@ -3,6 +3,26 @@
 All notable changes to `vox-analyzer`. The LSP reports its own version through
 `vox-lsp --version` and `serverInfo`, so this file follows the same numbers.
 
+## 0.24.3 — 2027-01-01
+
+- Completion is no longer offered inside comments (`//`, `/- ... -/`, `/* ... */`).
+- Every completion item now carries an explicit `textEdit` range. Accepting a word that is
+  already typed replaces it instead of appending another copy (`class` no longer becomes
+  `classclass`); partially typed member names and module imports are replaced too.
+- The completion list now includes `typename` and the other missing keywords: `friend`,
+  `modify`, `ref`, `weak`, `CanAppend`, `Append`.
+- Class-member completion offers the compiler's magic methods (`_init_`, `_new_`, `_del_`,
+  conversions, operators, `_startWith_`/`_endWith_`, and the `_begin_`/`_done_`/`_next_`/
+  `_current_` iterator protocol) unless the class already declares them. They are not offered
+  inside a method body.
+- The formatter refuses to format documents or ranges that contain lex or parse errors, and
+  never emits output that fails to parse. A malformed `template <>` header is therefore left
+  untouched; its parser now reports the compiler's
+  `Expected 'typename' in template parameter list`.
+- A valid `template <typename T>` prefix is formatted as part of the following declaration:
+  `template` gets a space before `<` and no blank line is inserted between it and `class`.
+- 202 tests.
+
 ## 0.24.2 — 2026-12-26
 
 - Auto-detects the standard library of a Vox compiler checkout before falling back to an

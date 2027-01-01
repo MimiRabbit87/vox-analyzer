@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
 import { ProjectIndex } from "../index/project";
-import { formatDocument, formatRange, FormatOptions } from "../features/format";
+import { formatDocument, formatRange, formatText, FormatOptions } from "../features/format";
 import { lex } from "../lexer/lexer";
 import { parse } from "../parser/parser";
 
@@ -584,5 +584,52 @@ test("keeps a header broken inside its parameter list", { skip: !hasStdlib }, ()
         "}",
         "",
     ].join("\n");
+    assert.equal(format(source), source);
+});
+
+test("does not format source with syntax errors", { skip: !hasStdlib }, () => {
+    const source = "class Heap<T> {}\n";
+    const project = new ProjectIndex({ stdlibPath: STDLIB });
+    const file = project.setFile(
+        path.join(process.cwd(), "tmp", "fmt-invalid.v"),
+        source,
+    );
+    assert.ok(file.errors.length > 0);
+    assert.equal(formatText(file), source);
+    assert.equal(format(source), source);
+    assert.deepEqual(formatDocument(file), []);
+    assert.deepEqual(
+        formatRange(file, {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: source.indexOf("\n") },
+        }),
+        [],
+    );
+});
+
+test("formats template headers as part of the declaration", { skip: !hasStdlib }, () => {
+    assert.equal(
+        format("using Code;\ntemplate<typename T>\nclass Heap {}"),
+        "using Code;\n\ntemplate <typename T>\nclass Heap {}\n",
+    );
+    assert.equal(
+        format("template<typename T> class Heap {}"),
+        "template <typename T> class Heap {}\n",
+    );
+});
+
+test("does not format an empty template parameter list", { skip: !hasStdlib }, () => {
+    const source = "template<>\nclass Heap {}\n";
+    const project = new ProjectIndex({ stdlibPath: STDLIB });
+    const file = project.setFile(
+        path.join(process.cwd(), "tmp", "fmt-template-invalid.v"),
+        source,
+    );
+    assert.ok(
+        file.errors.some(
+            (error) => error.message === "Expected 'typename' in template parameter list",
+        ),
+    );
+    assert.equal(formatText(file), source);
     assert.equal(format(source), source);
 });
